@@ -304,7 +304,7 @@
   },
   {
     "gap": "Replay of merge vouchers (7.5.4, 9.5, 9.6.3)",
-    "rule": "The operator keeps rules 1 to 4 of 9.5, and both parties keep its quiet period when they sign a write of P.",
+    "rule": "The operator keeps rules 1 to 5 of 9.5, and both parties keep its quiet period when they sign a write of P.",
     "enforced_by": [
       "operator",
       "recipient"
@@ -331,9 +331,11 @@
       "tla:floor-not-final",
       "go:TestFloorLedgerCarve",
       "go:TestFloorLedgerNewLeaf",
-      "go:TestCarveVoucherReplaysMerge"
+      "go:TestCarveVoucherReplaysMerge",
+      "go:TestCarveResidualRevivesMerge",
+      "go:TestCarveNeedsNewPair"
     ],
-    "accepted_risk": "The ledger enforces rules 1, 2 and 4 of 9.5 if the operator signs its vouchers through it and sets it on its builders. Nothing stops the operator from calling SignVoucher instead. Rule 3 is enforced only for pairs that have had a merge voucher, and for duplicates within one new state. Other trees of the lineage, unconfirmed writes and splits, and pairs whose leaf left without a merge voucher are not checked. No code enforces the quiet period, because no code here watches the chain. TLA+ covers one pair, at most two outstanding writes and reorganisations of at most two blocks. It does not cover the write that creates P, carve vouchers on P, a second pair, or reclaim and re-join."
+    "accepted_risk": "The ledger enforces rules 1, 2, 4 and 5 of 9.5 if the operator signs its vouchers through it and sets it on its builders. Nothing stops the operator from calling SignVoucher, SignVoucherH or msg.Voucher.Sign instead. Rule 3 is enforced only in part, and 9.5 lists what is not checked. Nothing models or proves that the records cover every order of signatures. No code enforces the quiet period, because no code here watches the chain. TLA+ covers one pair, at most two outstanding writes and reorganisations of at most two blocks. It does not cover the write that creates P, carve vouchers on P, a second pair, or reclaim and re-join."
   },
   {
     "gap": "Fixed by the rule change: the merge target's exit key (7.5.4 rule 2) and the transfer sibling's (7.9 rule 8)",

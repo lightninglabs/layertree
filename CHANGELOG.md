@@ -45,23 +45,30 @@ Decisions up to 0.15.2 are in `design/status.md`.
   it has signed a level for, and must not sign a level for a body it has
   raised (9.5, `FloorLedger`). `SPLIT` and the builders' other carves
   check the claim leaf against the same record.
-- **A carve voucher could make a merge voucher pay twice.** If the operator
-  signed a carve voucher whose claim leaf had the source's body, redeeming
-  it put a second copy of the source in the tree. The merge voucher then
-  paid from that copy too, if the leaf beside it could be its target. In
-  the Go builders for FULL, MID and both CCV tiers, a voucher for 50,000
-  sat paid 100,000, whichever voucher was signed first. Only the operator
-  could lose by this. For each owner key and nonce, the operator can now
-  sign carve vouchers or merge vouchers, never both (9.5 rule 4), and a
-  new leaf it owns needs a pair of its own (rule 3). **Operators must sign
-  carve vouchers with the new `FloorLedger.SignCarveVoucher`.**
-  `SignVoucher` and `SignVoucherH` keep no record. If a carve voucher
-  created the source, change its nonce with a co-signed write before
-  signing merge vouchers over it. The builders also refuse a new leaf that
-  shares its pair with another leaf of the same tree, or with one that has
-  had a merge voucher. The rest of rule 3 is not enforced: other trees of
-  the lineage, unconfirmed writes and splits, and pairs whose leaf left
-  without a merge voucher.
+- **A carve could make a merge voucher overpay.** There were two ways, and
+  both worked in the Go builders for FULL, MID and both CCV tiers. Only the
+  operator could lose by them.
+  - *The leaf a carve creates.* If a carve voucher's claim leaf had the
+    source's body, redeeming it put a second copy of the source in the
+    tree. The merge voucher also paid from that copy if the leaf beside it
+    could be its target. A voucher for 50,000 sat paid 100,000, whichever
+    of the two was signed first.
+  - *What a carve leaves of its source.* A carve raises `seq` by 1, so it
+    could take the source to a body with a merge voucher, at the wrong
+    amount. A replacement voucher for a decrease that never confirmed paid
+    120,000 sat instead of 50,000. After a co-signed write lowered `seq`,
+    a voucher that had already paid 50,000 paid it again.
+
+  For each owner key and nonce, the operator can now sign merge vouchers
+  or carve vouchers that create a leaf with them, never both (9.5 rule 4).
+  The same goes for merge vouchers over a body and carves that leave it
+  (rule 5). A new leaf the operator owns needs a pair of its own (rule 3).
+  **Operators must sign carve vouchers with the new
+  `FloorLedger.SignCarveVoucher`.** `SignVoucher`, `SignVoucherH` and
+  `msg.Voucher.Sign` keep no record. A source that a carve voucher created
+  needs a new nonce before it can have merge vouchers, and one that has
+  been partly carved needs another body, each by a co-signed write. Rule 3
+  is only partly enforced: 9.5 lists what the ledger does not check.
 - **Writes of the source that have not settled.** A level computed from a
   decrease that has not confirmed can be redeemed at the old amount, and a
   payment released on the old body is lost if a pending write replaces it.

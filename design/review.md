@@ -941,6 +941,24 @@ and 4, `SignCarveVoucher`). `TestCarveVoucherReplaysMerge` shows the
 double payment with `SignVoucher` and the refusals in both orders. The
 TLA+ models do not cover it, and rule 3 is enforced only in part (9.5).
 
+### F54. What a carve leaves could match a merge voucher's body
+
+A partial carve leaves its source with `seq + 1`, and nothing checked
+that body. A replacement voucher over `seq + 1` names the body of a
+write. If the write lowers the amount and never confirms, a carve of the
+old body reaches the same body at a higher amount. In the Go builders, a
+replacement for 50,000 sat paid 120,000. A co-signed write that lowers
+`seq` followed by a carve also reached a body whose voucher had already
+paid, and it paid another 50,000. Both worked in FULL, MID and both CCV
+tiers. Only the operator loses. The independent review of F53's fix found
+both. A `SPLIT` that drains the source and gives its pair to the claim
+leaf has the same effect. It was found by reading, and no overpayment was
+run. Status: fixed in spec 0.17.0 (9.5 rules 3 and 5). `FloorLedger`
+records the body a carve leaves, and its builders refuse a claim leaf with
+the pair of any leaf in the current state. `TestCarveResidualRevivesMerge`
+shows both payments without the ledger, and the refusals in both orders.
+The TLA+ models do not cover it.
+
 ## 3. Things deliberately left out
 
 * Aggregate per-node keys for cooperative subtree replacement (spec 13.5):

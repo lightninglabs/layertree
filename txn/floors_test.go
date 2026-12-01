@@ -645,3 +645,154 @@ func TestFloorLedgerNewLeaf(t *testing.T) {
 		})
 	}
 }
+
+// TestCarveResidualRevivesMerge covers what a carve leaves of its source,
+// which has the next seq, so a carve can take P to a body with a voucher.
+// First, with no ledger, it shows the two ways that overpaid 50,000. Then it
+// checks that the ledger allows the carve or the voucher, whichever came
+// first.
+func TestCarveResidualRevivesMerge(t *testing.T) {
+	signer := sk("operator-owner")
+	hash := [32]byte{1}
+	for tier, opts := range mergeOptions(sk("operator")) {
+		// carveAndMerge carves amount out of P with a voucher, then
+		// redeems a level over the body that leaves, and returns what
+		// the level paid.
+		carveAndMerge := func(a *replay, amount, level uint64,
+			vsig []byte) uint64 {
+
+			src, claim := a.st.Tree.Leaves[2], *a.p
+			claim.Amount, claim.Nonce = amount, claim.Nonce+9
+			carve, err := SignVoucher(signer, a.treeID(), src, &claim)
+			a.must(err)
+			s, next, err := BuildClaim(a.st, 2, 8, &claim, carve,
+				&TxOpts{Inputs: a.fee(600)})
+			a.must(a.confirm(s, next, err))
+
+			before := a.st.Tree.Leaves[3].Amount
+			s, next, err = BuildMerge(a.st, 2, 3, level, vsig, nil,
+				&TxOpts{Inputs: a.fee(600)})
+			a.must(a.confirm(s, next, err))
+			return a.st.Tree.Leaves[3].Amount - before
+		}
+
+		t.Run(tier.String()+"/pending decrease", func(t *testing.T) {
+			// 50,000 has been released. The replacement voucher is
+			// for a write of P to 120,000 that never confirms.
+			a := newReplay(t, opts)
+			after := withAmountSeq(a.p, 120_000, a.p.Seq+1)
+			vsig, err := mergeVoucher(a.world, after, 70_000, nil)
+			a.must(err)
+			if paid := carveAndMerge(a, 10_000, 70_000, vsig); paid != 120_000 {
+				t.Fatalf("paid %d", paid)
+			}
+		})
+
+		t.Run(tier.String()+"/seq lowered", func(t *testing.T) {
+			// The voucher over seq 1 has paid its 50,000. Then P
+			// goes back to seq 0 with more value.
+			a := newReplay(t, opts)
+			next := withAmountSeq(a.p, 200_000, a.p.Seq+1)
+			vsig, err := mergeVoucher(a.world, next, replayFloor, nil)
+			a.must(err)
+			a.st.Tree.Leaves[2] = withAmountSeq(a.p, 260_000, a.p.Seq)
+			paid := carveAndMerge(a, 60_000, replayFloor, vsig)
+			if paid != 50_000 {
+				t.Fatalf("paid %d more", paid)
+			}
+		})
+
+		for _, how := range []string{"plain", "hash-locked", "SPLIT"} {
+			t.Run(tier.String()+"/"+how, func(t *testing.T) {
+				a := newReplay(t, opts)
+				claim, left := *a.p, *a.p
+				claim.Amount, claim.Nonce = 10_000, claim.Nonce+9
+				left.Amount, left.Seq = 120_000, left.Seq+1
+				carve := func(l *FloorLedger) error {
+					if how == "SPLIT" {
+						a.st.Ledger = l
+						_, _, err := BuildSplit(a.st, 2, 8, &claim,
+							&TxOpts{Inputs: a.fee(600)})
+						return err
+					}
+					var ph *[32]byte
+					if how == "hash-locked" {
+						ph = &hash
+					}
+					_, err := l.SignCarveVoucher(signer, a.treeID(),
+						a.p, &claim, ph)
+					return err
+				}
+				level := func(l *FloorLedger, leaf *tree.Leaf) error {
+					_, err := l.SignMergeVoucher(signer, a.treeID(),
+						leaf, 70_000, nil)
+					return err
+				}
+
+				ledger, store := testLedger(t)
+				a.must(level(ledger, &left))
+				ledger, err := NewFloorLedger(store)
+				a.must(err)
+				if err := carve(ledger); !errors.Is(err, ErrFloorSigned) {
+					t.Fatalf("carve after merge = %v", err)
+				}
+
+				// A refused carve leaves no record of its claim leaf. A
+				// body has no amount, so this is the claim leaf's body.
+				a.must(level(ledger,
+					withAmountSeq(&claim, 100_000, claim.Seq)))
+
+				ledger, store = testLedger(t)
+				a.must(carve(ledger))
+				ledger, err = NewFloorLedger(store)
+				a.must(err)
+				err = level(ledger, &left)
+				if !errors.Is(err, ErrCarveSigned) {
+					t.Fatalf("merge after carve = %v", err)
+				}
+
+				// P as it stands can have both, and so can any
+				// later body the carve does not leave.
+				a.must(level(ledger, a.p))
+				a.must(carve(ledger))
+				left.Nonce += 7
+				a.must(level(ledger, &left))
+			})
+		}
+	}
+}
+
+// TestCarveNeedsNewPair checks that a carve cannot drain a leaf and give its
+// owner key and nonce to the claim leaf. A pending write could give the same
+// body another amount. It also checks that a bad voucher records nothing.
+func TestCarveNeedsNewPair(t *testing.T) {
+	for tier, opts := range mergeOptions(sk("operator")) {
+		t.Run(tier.String(), func(t *testing.T) {
+			a := newReplay(t, opts)
+			ledger, store := testLedger(t)
+			a.st.Ledger = ledger
+			claim := withAmountSeq(a.p, a.p.Amount, a.p.Seq+1)
+			_, _, err := BuildSplit(a.st, 2, 2, claim,
+				&TxOpts{Inputs: a.fee(600)})
+			if !errors.Is(err, ErrLeafReused) {
+				t.Fatalf("drain to the same pair = %v", err)
+			}
+
+			claim.Nonce++
+			claim.Amount = 10_000
+			_, _, err = BuildClaim(a.st, 2, 8, claim, make([]byte, 64),
+				&TxOpts{Inputs: a.fee(600)})
+			if err == nil || len(store.records) != 0 {
+				t.Fatalf("%v, %d records", err, len(store.records))
+			}
+
+			claim.Amount = a.p.Amount
+			_, _, err = BuildSplit(a.st, 2, 2, claim,
+				&TxOpts{Inputs: a.fee(600)})
+			if err != nil || len(store.records) != 0 {
+				t.Fatalf("drain: %v, %d records", err,
+					len(store.records))
+			}
+		})
+	}
+}

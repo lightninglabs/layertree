@@ -31,13 +31,13 @@ var (
 	ErrRaiseSigned = errors.New("txn: a co-signed write has raised this " +
 		"body: advance its seq before signing a voucher (spec 9.5)")
 
-	// ErrCarveSigned is returned for a merge voucher over a leaf whose
-	// owner key and nonce a signed carve voucher also gives its claim
-	// leaf. That voucher may still be redeemed, and the merge voucher
-	// would draw on the claim leaf too.
-	ErrCarveSigned = errors.New("txn: a carve voucher creates a leaf " +
-		"with this owner key and nonce: change the nonce before " +
-		"signing a merge voucher (spec 9.5)")
+	// ErrCarveSigned is returned for a merge voucher over a leaf that a
+	// carve could also produce: a signed carve voucher gives its claim
+	// leaf the same owner key and nonce, or an approved carve or signed
+	// carve voucher leaves its source with this body. That carve may
+	// still confirm, at an amount the voucher's level was not meant for.
+	ErrCarveSigned = errors.New("txn: a carve can produce this leaf: " +
+		"change its nonce before signing a merge voucher (spec 9.5)")
 
 	// ErrLeafReused is returned for a new leaf whose owner key and nonce
 	// another leaf of the same tree has, or a leaf with merge vouchers
@@ -74,15 +74,24 @@ func leafKey(treeID [32]byte, leaf *tree.Leaf) FloorKey {
 	return key
 }
 
+// residualKey is the body key of what a carve leaves of source. Only its seq
+// changes, whatever is carved.
+func residualKey(treeID [32]byte, source *tree.Leaf) FloorKey {
+	left := *source
+	left.Seq++
+	return floorKey(treeID, &left)
+}
+
 // FloorRecord is what the operator has signed under one body, or under one
-// owner key and nonce. A body's record uses Floor and Raised, and the other
-// uses Floor and Carved.
+// owner key and nonce. Raised is used only for a body.
 type FloorRecord struct {
 	// Floor is set once a merge voucher has been signed.
 	Floor bool
 
-	// Carved is set once a carve voucher whose claim leaf has the owner
-	// key and nonce has been signed.
+	// Carved is set for a body once a carve that leaves its source with
+	// that body has been approved, or a voucher for one signed. It is set
+	// for an owner key and nonce once a carve voucher whose claim leaf
+	// has them has been signed.
 	Carved bool
 
 	// Raised is set once a write that raises the body's amount where it
@@ -98,8 +107,9 @@ type FloorStore interface {
 }
 
 // FloorLedger keeps merge vouchers apart from raises of the same body at one
-// position, and from carve vouchers that create a leaf with the same owner
-// key and nonce. There can be one or the other and never both, whichever was
+// position, from carve vouchers that create a leaf with the same owner key
+// and nonce, and from carves that leave their source with the same body.
+// There can be one or the other and never both, whichever was
 // signed first and whether or not it has confirmed, so the ledger does not
 // watch the chain. It does not keep the quiet period of spec 9.5. One ledger
 // must serve everything that signs for the operator, its carve vouchers
@@ -162,7 +172,7 @@ func (l *FloorLedger) SignMergeVoucher(ownerKey *btcec.PrivateKey,
 	}
 	idKey := leafKey(treeID, source)
 	id := l.records[idKey]
-	if id.Carved {
+	if record.Carved || id.Carved {
 		return nil, ErrCarveSigned
 	}
 	id.Floor = true
@@ -180,9 +190,10 @@ func (l *FloorLedger) SignMergeVoucher(ownerKey *btcec.PrivateKey,
 // SignCarveVoucher is SignVoucher, or SignVoucherH with a payment hash, for
 // an owner that also signs merge vouchers. A carve voucher can be redeemed
 // against any later state that holds its source, and the redeemer does not
-// consult this ledger, so the claim leaf's owner key and nonce are checked
-// and recorded durably before it is signed. The same claim leaf may be
-// signed for again, as spec 9.6 requires when its source changes.
+// consult this ledger. So the claim leaf's owner key and nonce, and the body
+// the carve leaves its source with, are checked and recorded durably before
+// it is signed. The same claim leaf may be signed for again, as spec 9.6
+// requires when its source changes.
 func (l *FloorLedger) SignCarveVoucher(ownerKey *btcec.PrivateKey,
 	treeID [32]byte, source, claim *tree.Leaf,
 	paymentHash *[32]byte) ([]byte, error) {
@@ -195,6 +206,9 @@ func (l *FloorLedger) SignCarveVoucher(ownerKey *btcec.PrivateKey,
 	if record.Floor {
 		return nil, fmt.Errorf("claim leaf: %w", ErrLeafReused)
 	}
+	if err := l.approveResidual(treeID, source); err != nil {
+		return nil, err
+	}
 	record.Carved = true
 	if err := l.put(key, record); err != nil {
 		return nil, err
@@ -203,6 +217,21 @@ func (l *FloorLedger) SignCarveVoucher(ownerKey *btcec.PrivateKey,
 		return SignVoucherH(ownerKey, treeID, source, claim, *paymentHash)
 	}
 	return SignVoucher(ownerKey, treeID, source, claim)
+}
+
+// approveResidual refuses a carve that would leave source with a body a
+// merge voucher names, and records the body durably otherwise. l.mu is held.
+func (l *FloorLedger) approveResidual(treeID [32]byte,
+	source *tree.Leaf) error {
+
+	key := residualKey(treeID, source)
+	record := l.records[key]
+	if record.Floor {
+		return fmt.Errorf("what is left of the source: %w",
+			ErrFloorSigned)
+	}
+	record.Carved = true
+	return l.put(key, record)
 }
 
 // count returns how many leaves of t have each owner key and nonce.
@@ -270,13 +299,14 @@ func (st *TreeState) approveWrite(r rules, next *tree.Tree) error {
 	return st.Ledger.approve(r.treeID, st.Tree, next)
 }
 
-// approveClaim refuses a carve to next whose claim leaf has a body, or an
-// owner key and nonce, that has a merge voucher, since the voucher could draw
-// on the new leaf. It also refuses a claim leaf that shares its owner key and
-// nonce with another leaf of next. An operator signs a carve as the owner of
-// its source, so approveWrite does not see it.
-func (st *TreeState) approveClaim(r rules, next *tree.Tree,
-	claim *tree.Leaf) error {
+// approveCarve refuses a carve whose claim leaf has a body, or an owner key
+// and nonce, that has a merge voucher, since the voucher could draw on the
+// new leaf. It also refuses a claim leaf that shares its owner key and nonce
+// with any leaf of the current state. That includes the source, even when it
+// is drained, since the claim leaf could stand in for it at another amount.
+// What is left of the source goes through approveResidual. An operator signs
+// a carve as the owner of its source, so approveWrite does not see it.
+func (st *TreeState) approveCarve(r rules, source, claim *tree.Leaf) error {
 
 	if st.Ledger == nil || !r.merge {
 		return nil
@@ -289,8 +319,11 @@ func (st *TreeState) approveClaim(r rules, next *tree.Tree,
 		return fmt.Errorf("txn: claim leaf: %w", ErrFloorSigned)
 	}
 	id := leafKey(r.treeID, claim)
-	if count(r.treeID, next)[id] > 1 || l.records[id].Floor {
+	if count(r.treeID, st.Tree)[id] > 0 || l.records[id].Floor {
 		return fmt.Errorf("txn: claim leaf: %w", ErrLeafReused)
 	}
-	return nil
+	if source.Amount == claim.Amount {
+		return nil
+	}
+	return l.approveResidual(r.treeID, source)
 }

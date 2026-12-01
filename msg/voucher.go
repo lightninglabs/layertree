@@ -51,7 +51,9 @@ func (v *Voucher) Msg() [32]byte {
 	return tree.VoucherMsg(v.TreeID, &v.SourceLeaf, &v.ClaimLeaf)
 }
 
-// Sign signs the voucher with priv, which must own SourceLeaf.OwnerKey.
+// Sign signs the voucher with priv, which must own SourceLeaf.OwnerKey. It
+// keeps no record, so an owner that also signs merge vouchers must use
+// txn.FloorLedger.SignCarveVoucher instead (spec 9.5).
 func (v *Voucher) Sign(priv *btcec.PrivateKey) error {
 	xOnly := schnorr.SerializePubKey(priv.PubKey())
 	if !bytes.Equal(xOnly, v.SourceLeaf.OwnerKey[:]) {

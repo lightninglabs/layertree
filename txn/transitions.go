@@ -1002,9 +1002,6 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 	if err := r.checkTotals(st.Tree, next); err != nil {
 		return nil, nil, err
 	}
-	if err := st.approveClaim(r, next, claim); err != nil {
-		return nil, nil, err
-	}
 
 	// Witness (spec 8.6): the claim path sits deeper in the stack because
 	// the script consumes it second: the source path is folded first to
@@ -1029,6 +1026,11 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 		sigs[i].Index += len(body)
 	}
 	body = append(body, items...)
+
+	// auth has checked any voucher by now, so a bad one records nothing.
+	if err := st.approveCarve(r, src, claim); err != nil {
+		return nil, nil, err
+	}
 
 	spend, err := finish(st, r, next, name, nil, body, sigs, opts)
 	if err != nil {

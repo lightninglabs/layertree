@@ -357,10 +357,12 @@ re-litigated by accident. Details are in `design/review.md` (F-numbers).
     are retired. (b) `FloorLedger` replaces the `seq` rules of 7.5.4 rule
     6 (9.5). The ban on reusing a leaf's identity (9.2) is again the
     member's rule alone. The ledger also allows carve vouchers or merge
-    vouchers for an `(owner_key, nonce)`, never both (F53). The
-    alternative, to allow a source made by exactly one carve voucher,
-    needed a record of each voucher and of its source's body, so it was
-    not taken. (c) Writes of the source need a quiet period
+    vouchers that create a leaf for an `(owner_key, nonce)`, never both
+    (F53). The owner chose this over allowing a source made by exactly
+    one carve voucher, which needed a record of each voucher and of its
+    source's body. In the same way, a body can have merge vouchers or be
+    what a carve leaves of its source, never both (F54). A leaf can still
+    have both kinds of voucher over its present body (9.6.3). (c) Writes of the source need a quiet period
     (F51), which no code enforces. (d) `NONNEG` before every `0xC0`
     lock-time check (F50), instead of excluding three heights. (e) Guard
     removal tests, TLA+ and P models, and an obligations register. This

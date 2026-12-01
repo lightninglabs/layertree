@@ -215,7 +215,8 @@ a rule of its own, the floor rule of 9.5: once it has signed a level for a
 body, it must not raise, move or bring back that body, and once it has
 signed a raise of a body, it must not sign a level for it. It must also
 not give `P`'s owner key and nonce to another new leaf, or sign both a
-merge voucher over `P` and a carve voucher whose claim leaf has them.
+merge voucher over `P` and a carve voucher whose claim leaf has them. A
+body that a carve leaves behind cannot have merge vouchers either.
 Everything the rules cover takes the operator's signature, and only the operator
 loses by breaking it. The rule has a cost, since the operator cannot add
 to `P` alone while a voucher is outstanding. It funds `P` for the whole

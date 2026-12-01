@@ -246,10 +246,10 @@ there (`hmono`), then:
 `hmono` is the whole of what the scripts leave open, and the party it
 protects is the one that can keep it. A `REWRITE_h` top-up, an `UPDATE`
 and a `JOIN` are co-signed by the operator, which refuses them under the
-floor rule of 9.5. The other record that can raise the level is a carve
-into an empty `p`, which spends the carver's own value. The operator's
-money is then in none of what is drawn (`formal/tla/MergeReplay.tla`,
-`RefillSource`). -/
+floor rule of 9.5. A carve into an empty `p` can raise the level with the
+carver's own value (`formal/tla/MergeReplay.tla`, `RefillSource`). So can
+a partial carve of the leaf at `p`, if it is one `seq` before `B`. Rules 1
+and 3 to 5 of 9.5 forbid the operator to authorise either. -/
 theorem merge_no_overpay {π : Params} {d : Nat} {t t' : Tree d} {xs : List (Trans d)}
     (h : Reachable π t xs t') (p : Pos d 0) (B : Leaf.Body) (Ymin : Nat)
     (hY : ∀ x ∈ xs, ∀ (c : Pos d 1) (b : Bool) (src tgt : Leaf) (Y : Nat),

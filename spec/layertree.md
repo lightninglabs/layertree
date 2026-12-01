@@ -3097,16 +3097,21 @@ pair of a `tree_id` and a leaf body:
    body, the operator MUST NOT sign a merge voucher over that body. The
    write may still confirm, and the voucher would pay out the increase.
 
-Two more rules keep a second leaf from taking the source's body. They
-apply to each `(owner_key, nonce)` in the lineage, because a carve raises
-its source's `seq` and can turn one body into another:
+Three more rules keep a carve from producing a body that a merge voucher
+names, whether in its claim leaf or in what it leaves of its source. Rules
+3 and 4 apply to each `(owner_key, nonce)` in the lineage, because a carve
+raises its source's `seq` and can turn one body into another:
 
 3. the operator MUST give each new leaf it owns an `(owner_key, nonce)`
    that no leaf of the lineage has had before and that no unredeemed
-   carve voucher gives its claim leaf. A leaf that changes, or is
-   replaced in its slot in one transition, MAY keep the pair. Signing the
-   same new leaf again is not a second leaf if the two transactions
-   conflict, or if a carve voucher is rebuilt under 9.6;
+   carve voucher gives its claim leaf. A co-signed write that changes a
+   leaf, or replaces it in its slot, MAY keep the pair. The claim leaf of
+   a carve is always a new leaf, even if the carve drains its source.
+   Including a voucher's claim leaf by `JOIN` or `UPDATE` (9.6) settles
+   that voucher and does not make a second leaf, if the voucher can no
+   longer be redeemed. Signing the same new leaf again is not a second
+   leaf if the two transactions conflict, or if a carve voucher is rebuilt
+   under 9.6;
 4. the operator MUST NOT sign both a merge voucher over a leaf and a carve
    voucher whose claim leaf has the same `(owner_key, nonce)`, in either
    order. A carve voucher can be redeemed against any later state that
@@ -3114,7 +3119,18 @@ its source's `seq` and can turn one body into another:
    watching the chain. If a carve voucher created the source, the operator
    MUST change its `nonce` by a co-signed write, under the quiet period
    below, before it signs a merge voucher over it. A source created by a
-   co-signed write or a `SPLIT` needs no such change.
+   co-signed write or a `SPLIT` needs no such change;
+5. a carve that takes part of a leaf leaves the same leaf with `seq + 1`.
+   For each body, the operator MUST NOT sign both a merge voucher over it
+   and a `SPLIT` or carve voucher that would leave its source with that
+   body, in either order. The carve could otherwise produce the body at
+   an amount the level was not computed from, for example when a
+   replacement voucher names the body of a decrease that has not
+   confirmed, or after a co-signed write has lowered `seq`. A leaf MAY have
+   carve vouchers and merge vouchers over its present body. Once one of
+   those carves confirms, the operator MUST write another body by a
+   co-signed write, under the quiet period below, before it signs a
+   merge voucher over the leaf again.
 
 To add value, the operator writes a new body, for example the same leaf
 with a higher `seq`. That needs the owner's signature (and, under
@@ -3147,20 +3163,25 @@ record can enforce it without the chain.
 
 The operator MUST make each record durable before it releases the
 signature, and MUST NOT remove one, including on a reorganisation. The
-records for rules 1, 2 and 4 do not depend on what has confirmed, so they
-need no view of the chain. The four rules protect the operator, and it
-signs everything they cover, so only the operator loses by breaking one.
-`FloorLedger` in `txn/floors.go` implements rules 1, 2 and 4. An operator
+records for rules 1, 2, 4 and 5 do not depend on what has confirmed, so
+they need no view of the chain. The five rules protect the operator, and
+it signs everything they cover, so only the operator loses by breaking
+one. `FloorLedger` in `txn/floors.go` implements rules 1, 2, 4 and 5. An
+operator
 of such a tree MUST sign its merge vouchers with `SignMergeVoucher` and
 its carve vouchers with `SignCarveVoucher`, which record what they sign
 first, and MUST set `TreeState.Ledger`, so that the builders check the
-record. `SignVoucher` and `SignVoucherH` keep no record and are for other
-owners. The ledger enforces rule 3 in part: it refuses a new leaf whose
-pair has had a merge voucher, or is held by another leaf of the same new
-state. It does not see other trees of the lineage, writes or splits that
-have not confirmed, or a pair whose leaf left without a merge voucher. The
-operator keeps the rest of rule 3 itself, and each party keeps the quiet
-period itself.
+record. `SignVoucher`, `SignVoucherH` and `Voucher.Sign` in `msg` keep no
+record and are for other owners. The ledger enforces rule 3 in part. It
+refuses a new leaf whose pair has had a merge voucher. In a write, it also
+refuses one whose pair another leaf of the new state has, and in a carve,
+one whose pair any leaf of the old state has. It does not see other trees
+of the lineage, writes or splits that have not confirmed, or a pair whose
+leaf left without a merge voucher. It lets a write create a leaf with a
+pair that a carve voucher gives its claim leaf, and it does not tell a
+second claim leaf with that pair from a rebuilt voucher. Rule 4 bars all
+of these last leaves from having merge vouchers. The operator keeps the
+rest of rule 3 itself, and each party keeps the quiet period itself.
 
 ### 9.6 Vouchers
 
@@ -3365,7 +3386,9 @@ payment whose preimage has been released. Then:
    (7.5.4 rule 3). A payment that does not fit needs a new body for `P`
    with replacement vouchers (9.5), another pair, or settlement first.
    Carve vouchers over `P`'s body draw on what a merge leaves, so together
-   they MUST NOT exceed the lowest level signed.
+   they MUST NOT exceed the lowest level signed. Redeeming one changes
+   `P`'s body and voids its merge vouchers. The operator cannot replace
+   them until `P` has another body (9.5 rule 5).
 2. Before releasing a preimage the recipient MUST verify, against the
    tree in a state it treats as final (10.11), that `P` is reclaimable and
    is `L`'s sibling, that
