@@ -27,7 +27,7 @@ installed, `lake` picks it up automatically. There are no dependencies to
 fetch.
 
 The build prints one line per headline theorem from `LayerTree/Axioms.lean`
-(72 theorems) of the form `'LayerTree.payable' depends on axioms:
+(77 theorems) of the form `'LayerTree.payable' depends on axioms:
 [propext, Quot.sound]` (the theorems that case on a `Bool` or on `Steps`
 also list `Classical.choice`). Any line naming `sorryAx` means an
 unfinished proof; there are none.
@@ -344,6 +344,12 @@ signs against the leaf it holds.
   and the theorem says the single-use property rests on exactly them.
   `voucher_no_replay_leaf` is the pre-0.13.0 form (the source leaf itself
   never recurs), a corollary.
+* **`Voucher.canRedeem_iff`** (7.5 rule 3, 7.10, 10.3): full on-chain
+  executability (`Voucher.CanRedeem`) equals `Voucher.Redeemable` together
+  with either a full-balance draw (`v.claim.amount = l.amount`, reusing
+  the drained source position) or the existence of an empty slot in the
+  tree (`∃ p₂, T.tree.get p₂ = none`), separating full-balance vouchers
+  from partial vouchers when a full cohort is detached.
 * **`voucher_survives_topup`**: a voucher redeemable against a leaf stays
   redeemable when the leaf's amount alone is raised, as `REWRITE_h` rule
   3 lets the operator do without the owner, provided the raised residual
@@ -448,11 +454,19 @@ and `mergedIntoSum p B xs` what the merges of a trace move into `p` under
   `SEQ_FINAL` constants of `Leaf.lean` each fit in four bytes and each
   successor needs five, so `Claim`'s `seq_lt` is exactly the script's
   `seq + 1` size check.
-* **`padz_unique`**, **`padz_scriptNum`** (`PADZ`, 4.5 and 8.2): for a
-  given `x` the gadget accepts exactly one pad, and when it accepts
-  `x = scriptNum n` the result is `le32 n` and `n < 2^31`. A value of
-  `2^31` or more has a five-byte `CScriptNum` that no pad brings to four,
-  which is where the MID and MIN sum cap comes from.
+* **`padz_unique`**, **`padz_scriptNum`**, **`padz_scriptNum_neg_seq`**,
+  **`padz_scriptNum_nonneg`** (`PADZ`, 4.5, 8.6 and 10.6): for a given `x`
+  the gadget accepts exactly one pad, and when it accepts `x = scriptNum n`
+  (`n : Nat`) the result is `le32 n` and `n < 2^31`. Over signed
+  `CScriptNum` inputs `(z : Int)`, `PADZ` alone is not injective
+  (`padz_scriptNum_neg_seq`); guarding `z` with `NONNEG` (`0 ≤ z`) makes the
+  inverse unique (`padz_scriptNum_nonneg`) and pins `z + 1` to
+  `le32 (field + 1)` with `field < SEQ_FINAL`.
+* **`posLo_minimal_iff`**, **`posLo_valid_depth_iff`** (4.5): for `n < 2^32`,
+  `scriptNum n = le32 n` holds if and only if `2^23 ≤ n < 2^31` (on
+  `[2^23, 2^24)` the fourth byte `0x00` is the mandatory positive
+  sign-extension byte), so `0xC0` sparse trees have valid `pos_lo` values if
+  and only if `24 ≤ D ≤ 31`.
 
 ## Assumptions
 
@@ -550,17 +564,18 @@ need a hypothesis the script does not check.
   well-formedness of every admitted and carve leaf as a hypothesis; only
   the source rewrite of a carve is shown to preserve the bounds by
   itself. With the 0.11.0 `DUST_MIN` floor, `Reachable.dust` gives the
-  positive lower bound from the script for updates and carves, and still
-  assumes it for joins and rewrites.
+  positive lower bound from the script for carves and merges, and still
+  assumes it from the operator for joins, updates and rewrites.
 * **Key validity (5.2).** `exit_key`, `owner_key` and `evictor_key` must
   be x coordinates of curve points. Keys are `Nat`s below `2^256` here;
   `lift_x` is not modelled.
 * **The sparse position function (5.4).** `pos` is an arbitrary function
   of `(owner_key, nonce)`. The model proves what follows from its being
-  a function (uniqueness, non-inclusion, collision detection) and nothing
-  about `H_pos`: not that collisions are rare, not that a fresh nonce
-  exists, not the `D ≤ 31` and minimal-positive `pos_lo` conditions of
-  the MID tier.
+  a function (uniqueness, non-inclusion, collision detection) and, in
+  `Encoding.lean` (`posLo_minimal_iff`, `posLo_valid_depth_iff`), the
+  `24 ≤ D ≤ 31` and minimal-positive `pos_lo` conditions of the `0xC0`
+  tiers; it proves nothing about `H_pos` itself (neither collision
+  rates nor existence of a fresh nonce).
 * **`tree_id` inheritance (6.2, 7.10 rule 3).** The spec requires the
   detach script's `m_h` to compile the parent's `tree_id`. The model
   states inheritance by definition (`TreeOutput.detachChild`); that the
@@ -593,13 +608,13 @@ need a hypothesis the script does not check.
 * **Two tree outputs in one transaction (7.1 rule 1).** The model has one
   tree output per spend; `Detach` states the second output as a root and
   an amount. Merging and the rule-1 argument are not modelled.
-* **Replay of merge vouchers (7.5.4, informative).** Once the target
+* **Replay of merge vouchers (7.5.4, 9.5, 9.6.3).** Once the target
   holds `X` the voucher moves nothing (`merge_stale_rejected`), and over
   a trace `merge_no_overpay` bounds what merges move into a target. Its
   hypothesis `hmono` says that no record other than a merge lowers the
-  target's amount while keeping its body: 7.5.4 asks the operator to
-  advance the target's `seq` in any decrease it co-signs (an `UPDATE` or
-  `REWRITE_h`), and the scripts do not check it. `hmono` also excludes a
+  target's amount while keeping its body: 7.5.4, 9.5 and 9.6.3 require the
+  operator to advance the target's `seq` in any decrease it co-signs (an
+  `UPDATE` or `REWRITE_h`), and the scripts do not check it. `hmono` also excludes a
   carve or exit that takes body `B` off the position followed by a
   record that brings it back at a lower amount (the `seq`
   monotonicity item above). Merges out of the target are no longer a

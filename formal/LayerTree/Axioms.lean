@@ -66,6 +66,7 @@ open LayerTree
 #print axioms chain_state
 -- Voucher
 #print axioms voucher_no_replay
+#print axioms Voucher.canRedeem_iff
 #print axioms voucher_survives_topup
 #print axioms self_voucher_fixed
 #print axioms final_never_carved
@@ -91,4 +92,8 @@ open LayerTree
 #print axioms Encoding.seqFinalFull_succ_length
 #print axioms Encoding.seqFinalMid_succ_length
 #print axioms Encoding.padz_unique
+#print axioms Encoding.padz_scriptNum_neg_seq
+#print axioms Encoding.padz_scriptNum_nonneg
+#print axioms Encoding.posLo_minimal_iff
+#print axioms Encoding.posLo_valid_depth_iff
 #print axioms Encoding.padz_scriptNum

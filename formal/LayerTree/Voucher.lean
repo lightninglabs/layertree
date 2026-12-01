@@ -111,12 +111,15 @@ structure TreeOutput (d : Nat) where
   treeId : Nat
   tree : Tree d
 
-/-- What the `CLAIM` script checks of the tree for voucher `v` with the
-source at `p`, signatures aside: the script's `tree_id` is the voucher's,
-the leaf at `p` has the voucher's body (its amount is whatever the tree
-holds now), and the carve rules hold against that leaf. The claim position
-is the redeemer's choice (any position empty after the source step,
-`claim_sound`) and is not part of the voucher. -/
+/-- What the `CLAIM` script checks of the source leaf and voucher message for
+voucher `v` with the source at `p`, signatures aside: the script's `tree_id`
+is the voucher's, the leaf at `p` has the voucher's body (its amount is
+whatever the tree holds now), and the carve rules hold against that leaf.
+Note that `Redeemable` omits the empty-slot precondition of 7.5 rule 3 on the
+claim position (`Voucher.CanRedeem` and `Voucher.canRedeem_iff` below): a
+full-balance voucher drains `p` to `E_0` and can always reuse `p`, whereas a
+partial voucher (`v.claim.amount < l.amount`) also needs an empty position in
+`T.tree` (7.10, 10.3). -/
 def Voucher.Redeemable (π : Params) (v : Voucher) {d : Nat} (T : TreeOutput d) (p : Pos d 0) :
     Prop :=
   v.treeId = T.treeId ∧
@@ -138,6 +141,60 @@ theorem Voucher.redeem_pre {π : Params} {d : Nat} (v : Voucher) (T : TreeOutput
         (Trans.claim p₁ p₂ l v.claim).Pre π T.tree) := by
   obtain ⟨_, l, hl, hb, hok⟩ := hr
   exact ⟨l, hl, hb, fun hempty => ⟨hl, hok, hempty⟩⟩
+
+/-- Full on-chain executability of voucher `v` at source position `p₁` in `T`,
+combining `Voucher.Redeemable` (7.5 rules 1, 2, 5, 6) with the empty-slot
+precondition of 7.5 rule 3 (`Trans.claim.Pre`). -/
+def Voucher.CanRedeem (π : Params) (v : Voucher) {d : Nat} (T : TreeOutput d) (p₁ : Pos d 0) :
+    Prop :=
+  v.treeId = T.treeId ∧
+    ∃ (l : Leaf) (p₂ : Pos d 0),
+      l.body = v.src ∧ (Trans.claim p₁ p₂ l v.claim).Pre π T.tree
+
+/-- **Empty-slot precondition on partial voucher redemption (7.5 rule 3, 7.10,
+10.3).** Against a source leaf `l` at `p₁`, `v.CanRedeem π T p₁` holds if and
+only if `v.Redeemable π T p₁` holds and either `v` draws the full balance
+(`v.claim.amount = l.amount`, which drains `p₁` to `E_0` and reuses `p₁`) or
+`T.tree` has an empty slot (`∃ p₂, T.tree.get p₂ = none`). Thus detaching a
+completely occupied cohort preserves full-balance vouchers while blocking
+partial vouchers until a slot frees. -/
+theorem Voucher.canRedeem_iff {π : Params} {d : Nat} (v : Voucher) (T : TreeOutput d)
+    (p₁ : Pos d 0) (l : Leaf) (hl : T.tree.get p₁ = some l) :
+    v.CanRedeem π T p₁ ↔
+      v.Redeemable π T p₁ ∧ (v.claim.amount = l.amount ∨ ∃ p₂ : Pos d 0, T.tree.get p₂ = none) := by
+  constructor
+  · rintro ⟨hid, l', p₂, hb, hpre⟩
+    have hl' : l' = l := Option.some.inj (hpre.src_at.symm.trans hl)
+    subst hl'
+    refine ⟨⟨hid, l', hl, hb, hpre.ok⟩, ?_⟩
+    have hemp := hpre.claim_empty
+    by_cases hfull : v.claim.amount = l'.amount
+    · exact Or.inl hfull
+    · right
+      refine ⟨p₂, ?_⟩
+      by_cases hq : p₂ = p₁
+      · subst hq
+        rw [Tree.get_set] at hemp
+        have hlt : v.claim.amount < l'.amount :=
+          Nat.lt_of_le_of_ne hpre.ok.amount_le hfull
+        unfold claimedSource at hemp
+        rw [if_neg (by omega)] at hemp
+        cases hemp
+      · rwa [Tree.get_set_ne _ p₁ p₂ _ (Ne.symm hq)] at hemp
+  · rintro ⟨⟨hid, l', hl', hb, hok⟩, hslot⟩
+    have heq : l' = l := Option.some.inj (hl'.symm.trans hl)
+    subst heq
+    rcases hslot with hfull | ⟨p₂, hp₂⟩
+    · refine ⟨hid, l', p₁, hb, hl, hok, ?_⟩
+      rw [hfull]
+      simp [claimedSource, Tree.get_set]
+    · have hne : p₁ ≠ p₂ := by
+        intro h
+        subst h
+        rw [hl] at hp₂
+        cases hp₂
+      refine ⟨hid, l', p₂, hb, hl, hok, ?_⟩
+      rwa [Tree.get_set_ne _ p₁ p₂ _ hne]
 
 /-! ## Non-replay -/
 
@@ -218,7 +275,7 @@ the floor or the issuer reissues. A voucher whose residual was already at
 least `DUST_MIN` survives every top-up. -/
 theorem voucher_survives_topup {π : Params} {d : Nat} (v : Voucher) (T : TreeOutput d)
     (p : Pos d 0) (l : Leaf) (a : Nat)
-    (hid : v.treeId = T.treeId) (hl : T.tree.get p = some l) (hb : l.body = v.src)
+    (hid : v.treeId = T.treeId) (_hl : T.tree.get p = some l) (hb : l.body = v.src)
     (hok : CarveOk π l v.claim) (hle : l.amount ≤ a)
     (hres : v.claim.amount = a ∨ π.dustMin ≤ a - v.claim.amount) :
     v.Redeemable π ⟨T.treeId, T.tree.set p (some { l with amount := a })⟩ p := by

@@ -379,6 +379,155 @@ theorem padz_scriptNum (n : Nat) {z w out : List Nat} (h : padz (scriptNum n) z 
       · simp at hl; omega
       · omega
 
+/-- **Why `NONNEG` is required before `PADZ` on `seq` (10.6).** Over signed
+`CScriptNum` values, `PADZ` alone is not injective: `le32 129 = [0x81, 0, 0, 0]`
+matches both `scriptNum 129 = [0x81, 0x00]` (pad `[0, 0]`) and `scriptNum (-1) =
+[0x81]` (pad `[0, 0, 0]`), and incrementing `-1` yields `0`, whose `PADZ`
+output is `le32 0`. -/
+theorem padz_scriptNum_neg_seq :
+    padz (scriptNum (129 : Int)) [0, 0] [0, 0] = some (le32 129) ∧
+    padz (scriptNum (-1 : Int)) [0, 0, 0] [0] = some (le32 129) ∧
+    padz (scriptNum ((-1 : Int) + 1)) [0, 0, 0, 0] [] = some (le32 0) := by
+  decide
+
+/-- **Signed inverse soundness of `NONNEG + PADZ` (4.5, 8.6, 10.6).** Once
+`NONNEG` guards a witness `CScriptNum` `z : Int` (`0 ≤ z`), `PADZ` matching
+`le32 field` (`field < 2^32`) uniquely pins `z = (field : Int)` with
+`field < 2^31`; and when `z + 1` also passes `PADZ` (as in `0xC0`
+`carve_source`), `field < LayerTree.Leaf.seqFinalMid` and the successor output
+is uniquely `le32 (field + 1)`. -/
+theorem padz_scriptNum_nonneg {z : Int} {field : Nat} {z0 w0 : List Nat}
+    (hf : field < 2 ^ 32) (hnn : 0 ≤ z)
+    (hp0 : padz (scriptNum z) z0 w0 = some (le32 field)) :
+    z = (field : Int) ∧ field < 2 ^ 31 ∧
+    ∀ {z1 w1 out1 : List Nat},
+      padz (scriptNum (z + 1)) z1 w1 = some out1 →
+      field < LayerTree.Leaf.seqFinalMid ∧ out1 = le32 (field + 1) := by
+  have hz : z = (z.toNat : Int) := (Int.toNat_of_nonneg hnn).symm
+  rw [hz] at hp0
+  obtain ⟨heq0, hlt0⟩ := padz_scriptNum z.toNat hp0
+  have hfn : z.toNat = field :=
+    leBytes_inj 4 (by omega) hf heq0.symm
+  subst hfn
+  refine ⟨hz, hlt0, fun {z1 w1 out1} hp1 => ?_⟩
+  rw [hz] at hp1
+  have hcast : ((z.toNat : Int) + 1) = ((z.toNat + 1 : Nat) : Int) := by omega
+  rw [hcast] at hp1
+  obtain ⟨heq1, hlt1⟩ := padz_scriptNum (z.toNat + 1) hp1
+  refine ⟨?_, heq1⟩
+  unfold LayerTree.Leaf.seqFinalMid
+  omega
+
+/-! ### `0xC0` sparse `pos_lo` sign-extension minimality (section 4.5) -/
+
+theorem magBytes_16_1 {n : Nat} (h0 : 0 < n) (h1 : n < 256) :
+    magBytes 16 n = [n % 256] := by
+  have hn0 : n ≠ 0 := by omega
+  have hd1 : n / 256 = 0 := by omega
+  simp [magBytes, hn0, hd1]
+
+theorem magBytes_16_2 {n : Nat} (h1 : 256 ≤ n) (h2 : n < 65536) :
+    magBytes 16 n = [n % 256, n / 256 % 256] := by
+  have hn0 : n ≠ 0 := by omega
+  have hd1 : n / 256 ≠ 0 := by omega
+  have hd2 : n / 256 / 256 = 0 := by omega
+  simp [magBytes, hn0, hd1, hd2]
+
+theorem magBytes_16_3 {n : Nat} (h2 : 65536 ≤ n) (h3 : n < 16777216) :
+    magBytes 16 n = [n % 256, n / 256 % 256, n / 256 / 256 % 256] := by
+  have hn0 : n ≠ 0 := by omega
+  have hd1 : n / 256 ≠ 0 := by omega
+  have hd2 : n / 256 / 256 ≠ 0 := by omega
+  have hd3 : n / 256 / 256 / 256 = 0 := by omega
+  simp [magBytes, hn0, hd1, hd2, hd3]
+
+theorem magBytes_16_4 {n : Nat} (h3 : 16777216 ≤ n) (h4 : n < 4294967296) :
+    magBytes 16 n = [n % 256, n / 256 % 256, n / 256 / 256 % 256, n / 256 / 256 / 256 % 256] := by
+  have hn0 : n ≠ 0 := by omega
+  have hd1 : n / 256 ≠ 0 := by omega
+  have hd2 : n / 256 / 256 ≠ 0 := by omega
+  have hd3 : n / 256 / 256 / 256 ≠ 0 := by omega
+  have hd4 : n / 256 / 256 / 256 / 256 = 0 := by omega
+  simp [magBytes, hn0, hd1, hd2, hd3, hd4]
+
+/-- **Minimal 4-byte positive `CScriptNum` range (`pos_lo`, section 4.5).** For
+`n < 2^32`, `le32 n` is already a canonical minimal positive `CScriptNum`
+(`scriptNum n = le32 n`) if and only if `2^23 ≤ n < 2^31`: on `[2^23, 2^24)`
+(`b₃ = 0x00`, `b₂ ≥ 0x80`) the fourth byte `0x00` is the mandatory positive
+sign-extension byte of the 3-byte magnitude, while on `[2^24, 2^31)` (`1 ≤ b₃ <
+0x80`) all four bytes are magnitude bytes with bit 7 clear. -/
+theorem posLo_minimal_iff {n : Nat} (hn : n < 2 ^ 32) :
+    scriptNum (n : Int) = le32 n ↔ 2 ^ 23 ≤ n ∧ n < 2 ^ 31 := by
+  have h23 : 2 ^ 23 = 8388608 := rfl
+  have h24 : 2 ^ 24 = 16777216 := rfl
+  have h31 : 2 ^ 31 = 2147483648 := rfl
+  have h32 : 2 ^ 32 = 4294967296 := rfl
+  constructor
+  · intro hs
+    have hpad : padz (scriptNum (n : Int)) [] [0, 0, 0, 0] = some (le32 n) := by
+      rw [hs, padz, if_pos ⟨rfl, by simp [le32]⟩]
+      simp
+    have hlt31 : n < 2 ^ 31 := (padz_scriptNum n hpad).2
+    refine ⟨?_, hlt31⟩
+    by_cases hge : 2 ^ 23 ≤ n
+    · exact hge
+    · exfalso
+      have hlt23 : n < 8388608 := by omega
+      have hlen4 : (scriptNum (n : Int)).length = 4 := by
+        rw [hs]; simp [le32]
+      by_cases h0 : n = 0
+      · subst h0
+        have : scriptNum ((0 : Nat) : Int) = [] := by simp [scriptNum]
+        rw [this] at hlen4; simp at hlen4
+      · by_cases h1 : n < 256
+        · rw [scriptNum_natCast n (by omega), magBytes_16_1 (by omega) h1] at hlen4
+          split at hlen4 <;> simp at hlen4
+        · by_cases h2 : n < 65536
+          · rw [scriptNum_natCast n (by omega), magBytes_16_2 (by omega) h2] at hlen4
+            split at hlen4 <;> simp at hlen4
+          · rw [scriptNum_natCast n (by omega), magBytes_16_3 (by omega) (by omega)] at hlen4
+            have htop : ¬ (128 ≤ ([n % 256, n / 256 % 256, n / 256 / 256 % 256]).getLast?.getD 0) := by
+              simp; omega
+            rw [if_neg htop] at hlen4
+            simp at hlen4
+  · rintro ⟨hge23, hlt31⟩
+    by_cases hlt24 : n < 16777216
+    · rw [scriptNum_natCast n (by omega), magBytes_16_3 (by omega) hlt24]
+      have htop : 128 ≤ ([n % 256, n / 256 % 256, n / 256 / 256 % 256]).getLast?.getD 0 := by
+        simp; omega
+      rw [if_pos htop]
+      have hd3 : n / 256 / 256 / 256 % 256 = 0 := by omega
+      simp [le32, leBytes_four, hd3]
+    · rw [scriptNum_natCast n (by omega), magBytes_16_4 (by omega) (by omega)]
+      have htop : ¬ (128 ≤ ([n % 256, n / 256 % 256, n / 256 / 256 % 256,
+          n / 256 / 256 / 256 % 256]).getLast?.getD 0) := by
+        simp; omega
+      rw [if_neg htop]
+      simp [le32, leBytes_four]
+
+/-- **`0xC0` sparse depth lower bound is `24 ≤ D ≤ 31` (section 4.5).** For
+`D ≤ 31`, there exists a `D`-bit value `n < 2^D` whose 4-byte little-endian
+encoding `le32 n` is a minimal positive `CScriptNum` (`scriptNum n = le32 n`)
+if and only if `24 ≤ D`. -/
+theorem posLo_valid_depth_iff {D : Nat} (hD : D ≤ 31) :
+    (∃ n : Nat, n < 2 ^ D ∧ scriptNum (n : Int) = le32 n) ↔ 24 ≤ D := by
+  constructor
+  · rintro ⟨n, hnD, hs⟩
+    have hpow31 : 2 ^ D ≤ 2 ^ 31 := Nat.pow_le_pow_right (by omega) hD
+    have hn32 : n < 2 ^ 32 := by
+      have : 2 ^ 31 < 2 ^ 32 := by decide
+      omega
+    have hge23 : 2 ^ 23 ≤ n := (posLo_minimal_iff hn32).mp hs |>.1
+    by_cases hge24 : 24 ≤ D
+    · exact hge24
+    · have hle23 : 2 ^ D ≤ 2 ^ 23 := Nat.pow_le_pow_right (by omega) (by omega)
+      omega
+  · intro hge24
+    refine ⟨2 ^ 23, ?_, by decide⟩
+    have hlt : 2 ^ 23 < 2 ^ 24 := by decide
+    have hle : 2 ^ 24 ≤ 2 ^ D := Nat.pow_le_pow_right (by omega) hge24
+    omega
+
 /-! ## Leaf serialisation (section 5.2) -/
 
 /-- The 116-byte leaf record: `le64 amount || be32 exit || be32 owner ||
