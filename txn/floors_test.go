@@ -34,7 +34,7 @@ func (m *memFloors) Put(key FloorKey, record FloorRecord) error {
 func testLedger(t *testing.T) (*FloorLedger, *memFloors) {
 	t.Helper()
 	store := &memFloors{records: make(map[FloorKey]FloorRecord)}
-	ledger, err := NewFloorLedger(store)
+	ledger, err := NewFloorLedger(store, testQuiet(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func newReplay(t *testing.T, opts Options) *replay {
 	}
 	p, l := w.pendingPair(1, 200_000, 50_000)
 	signer, _ := testLedger(t)
-	vsig, err := signer.SignMergeVoucher(
+	vsig, err := signer.SignReplacementVoucher(
 		sk("operator-owner"), w.treeID(), p, replayFloor, nil,
 	)
 	if err != nil {
@@ -244,7 +244,7 @@ func TestFloorLedger(t *testing.T) {
 				return err
 			}
 			sign := func(a *replay) error {
-				_, err := a.st.Ledger.SignMergeVoucher(
+				_, err := a.st.Ledger.SignReplacementVoucher(
 					signer, a.treeID(), a.p, replayFloor, nil,
 				)
 				return err
@@ -267,7 +267,7 @@ func TestFloorLedger(t *testing.T) {
 			ledger, store := testLedger(t)
 			a.st.Ledger = ledger
 			a.must(sign(a))
-			a.st.Ledger, err = NewFloorLedger(store)
+			a.st.Ledger, err = NewFloorLedger(store, testQuiet(t))
 			a.must(err)
 			if err := raise(a, 200_001, 0); !errors.Is(err, ErrFloorSigned) {
 				t.Fatalf("UPDATE raise = %v", err)
@@ -317,7 +317,7 @@ func TestFloorLedger(t *testing.T) {
 			ledger, store = testLedger(t)
 			a.st.Ledger = ledger
 			a.must(raise(a, 230_000, 0))
-			a.st.Ledger, err = NewFloorLedger(store)
+			a.st.Ledger, err = NewFloorLedger(store, testQuiet(t))
 			a.must(err)
 			if err := sign(a); !errors.Is(err, ErrRaiseSigned) {
 				t.Fatalf("voucher after a raise = %v", err)
@@ -346,12 +346,12 @@ func TestFloorLedgerStore(t *testing.T) {
 		return withAmountSeq(l, l.Amount+1, l.Seq)
 	}
 
-	if _, err := NewFloorLedger(nil); err == nil {
+	if _, err := NewFloorLedger(nil, testQuiet(t)); err == nil {
 		t.Fatal("a ledger with no store")
 	}
 	ledger, store := testLedger(t)
 	store.fail = errors.New("disk full")
-	sig, err := ledger.SignMergeVoucher(key, id, p, 500, nil)
+	sig, err := ledger.SignReplacementVoucher(key, id, p, 500, nil)
 	if !errors.Is(err, store.fail) || sig != nil {
 		t.Fatalf("signed without a record: %v", err)
 	}
@@ -362,13 +362,13 @@ func TestFloorLedgerStore(t *testing.T) {
 	store.fail = nil
 
 	for _, floor := range []uint64{1_000, 1_001} {
-		_, err := ledger.SignMergeVoucher(key, id, p, floor, nil)
+		_, err := ledger.SignReplacementVoucher(key, id, p, floor, nil)
 		if err == nil {
 			t.Fatalf("signed a level of %d on 1000", floor)
 		}
 	}
 	for _, floor := range []uint64{600, 0, 800} {
-		_, err := ledger.SignMergeVoucher(key, id, p, floor, nil)
+		_, err := ledger.SignReplacementVoucher(key, id, p, floor, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -383,7 +383,7 @@ func TestFloorLedgerStore(t *testing.T) {
 	if !errors.Is(err, ErrFloorSigned) {
 		t.Fatalf("mixed write = %v", err)
 	}
-	if _, err := ledger.SignMergeVoucher(key, id, q, 1, nil); err != nil {
+	if _, err := ledger.SignReplacementVoucher(key, id, q, 1, nil); err != nil {
 		t.Fatalf("a refused raise was recorded: %v", err)
 	}
 
@@ -417,7 +417,7 @@ func TestFloorLedgerCarve(t *testing.T) {
 			claim.EvictAfter = a.l.EvictAfter
 			a.must(carve(a, &claim))
 
-			_, err := a.st.Ledger.SignMergeVoucher(
+			_, err := a.st.Ledger.SignReplacementVoucher(
 				signer, a.treeID(), &claim, 0, nil,
 			)
 			a.must(err)
@@ -477,7 +477,7 @@ func TestCarveVoucherReplaysMerge(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				a, x, _ := carveReplay(t, opts)
 				merge := func(l *FloorLedger) error {
-					_, err := l.SignMergeVoucher(signer, a.treeID(),
+					_, err := l.SignReplacementVoucher(signer, a.treeID(),
 						a.p, replayFloor, ph)
 					return err
 				}
@@ -494,7 +494,7 @@ func TestCarveVoucherReplaysMerge(t *testing.T) {
 
 					ledger, store := testLedger(t)
 					a.must(merge(ledger))
-					ledger, err := NewFloorLedger(store)
+					ledger, err := NewFloorLedger(store, testQuiet(t))
 					a.must(err)
 					if err := carve(ledger); !errors.Is(err, ErrLeafReused) {
 						t.Fatalf("carve after merge = %v", err)
@@ -502,7 +502,7 @@ func TestCarveVoucherReplaysMerge(t *testing.T) {
 
 					ledger, store = testLedger(t)
 					a.must(carve(ledger))
-					ledger, err = NewFloorLedger(store)
+					ledger, err = NewFloorLedger(store, testQuiet(t))
 					a.must(err)
 					if err := merge(ledger); !errors.Is(err, ErrCarveSigned) {
 						t.Fatalf("merge after carve = %v", err)
@@ -558,7 +558,7 @@ func TestCarveVoucherSignature(t *testing.T) {
 
 	// Another lineage's leaf is another leaf.
 	id[0]++
-	if _, err := ledger.SignMergeVoucher(key, id, claim, 1, nil); err != nil {
+	if _, err := ledger.SignReplacementVoucher(key, id, claim, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -576,7 +576,7 @@ func TestCarveVoucherRace(t *testing.T) {
 			_, err := ledger.SignCarveVoucher(key, id, src, p, nil)
 			carved <- err
 		}()
-		_, err := ledger.SignMergeVoucher(key, id, p, 1, nil)
+		_, err := ledger.SignReplacementVoucher(key, id, p, 1, nil)
 		if carveErr := <-carved; (err == nil) == (carveErr == nil) {
 			t.Fatalf("merge = %v, carve = %v", err, carveErr)
 		}
@@ -626,7 +626,7 @@ func TestFloorLedgerNewLeaf(t *testing.T) {
 				}
 
 				// P has gone, but a voucher over it has been signed.
-				_, err := a.st.Ledger.SignMergeVoucher(signer,
+				_, err := a.st.Ledger.SignReplacementVoucher(signer,
 					a.treeID(), a.p, replayFloor, nil)
 				a.must(err)
 				if err := route(again); !errors.Is(err, ErrLeafReused) {
@@ -725,14 +725,14 @@ func TestCarveResidualRevivesMerge(t *testing.T) {
 					return err
 				}
 				level := func(l *FloorLedger, leaf *tree.Leaf) error {
-					_, err := l.SignMergeVoucher(signer, a.treeID(),
+					_, err := l.SignReplacementVoucher(signer, a.treeID(),
 						leaf, 70_000, nil)
 					return err
 				}
 
 				ledger, store := testLedger(t)
 				a.must(level(ledger, &left))
-				ledger, err := NewFloorLedger(store)
+				ledger, err := NewFloorLedger(store, testQuiet(t))
 				a.must(err)
 				if err := carve(ledger); !errors.Is(err, ErrFloorSigned) {
 					t.Fatalf("carve after merge = %v", err)
@@ -745,7 +745,7 @@ func TestCarveResidualRevivesMerge(t *testing.T) {
 
 				ledger, store = testLedger(t)
 				a.must(carve(ledger))
-				ledger, err = NewFloorLedger(store)
+				ledger, err = NewFloorLedger(store, testQuiet(t))
 				a.must(err)
 				err = level(ledger, &left)
 				if !errors.Is(err, ErrCarveSigned) {

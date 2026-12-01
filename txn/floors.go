@@ -112,19 +112,27 @@ type FloorStore interface {
 // and nonce, and from carves that leave their source with the same body.
 // There can be one or the other and never both, whichever was
 // signed first and whether or not it has confirmed, so the ledger does not
-// watch the chain. It does not keep the quiet period of spec 9.5. One ledger
+// watch the chain. Its QuietPeriod does that for new payments. One ledger
 // must serve everything that signs for the operator, its carve vouchers
 // included.
 type FloorLedger struct {
 	mu      sync.Mutex
 	store   FloorStore
 	records map[FloorKey]FloorRecord
+
+	// quiet is locked before mu wherever both are.
+	quiet *QuietPeriod
 }
 
-// NewFloorLedger returns the ledger held in store.
-func NewFloorLedger(store FloorStore) (*FloorLedger, error) {
-	if store == nil {
-		return nil, errors.New("txn: a floor ledger needs a store")
+// NewFloorLedger returns the ledger held in store. quiet is the operator's
+// quiet period. The builders record writes in it, and SignPaymentVoucher
+// checks it.
+func NewFloorLedger(store FloorStore, quiet *QuietPeriod) (*FloorLedger,
+	error) {
+
+	if store == nil || quiet == nil {
+		return nil, errors.New("txn: a floor ledger needs a store and " +
+			"a quiet period")
 	}
 	records, err := store.Load()
 	if err != nil {
@@ -134,7 +142,7 @@ func NewFloorLedger(store FloorStore) (*FloorLedger, error) {
 	for key, record := range records {
 		own[key] = record
 	}
-	return &FloorLedger{store: store, records: own}, nil
+	return &FloorLedger{store: store, records: own, quiet: quiet}, nil
 }
 
 func (l *FloorLedger) put(key FloorKey, record FloorRecord) error {
@@ -148,13 +156,40 @@ func (l *FloorLedger) put(key FloorKey, record FloorRecord) error {
 	return nil
 }
 
-// SignMergeVoucher is the source owner's merge voucher for CLAIM^m (spec
+// SignPaymentVoucher signs a merge voucher for a new payment, as
+// SignReplacementVoucher does, but only if src is in the latest final state
+// and no write of it is pending. Otherwise it returns ErrNotFinal or
+// ErrQuiet (spec 9.5). Every voucher that covers a payment not yet released
+// must be signed with it.
+func (l *FloorLedger) SignPaymentVoucher(ownerKey *btcec.PrivateKey,
+	src Source, floor uint64, paymentHash *[32]byte) ([]byte, error) {
+
+	var sig []byte
+	err := l.quiet.pay(src, func() error {
+		var err error
+		sig, err = l.SignReplacementVoucher(
+			ownerKey, src.TreeID, src.Leaf, floor, paymentHash,
+		)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sig, nil
+}
+
+// SignReplacementVoucher signs a merge voucher that covers only payments
+// already released: one that replaces vouchers a write voids, or one the
+// operator redeems itself to settle. It can be signed in a quiet period, so
+// it must never cover a new payment. The quiet period does not check this.
+//
+// It is the source owner's merge voucher for CLAIM^m (spec
 // 7.5.4), or for CLAIM^hm with a payment hash: a BIP-340 signature over
 // H_voucher_m(tree_id || body(source) || le64(floor)). floor is the absolute
 // amount the source is lowered to, so once the source holds floor or less
 // the voucher moves nothing. The ledger records the voucher durably before
 // it is signed.
-func (l *FloorLedger) SignMergeVoucher(ownerKey *btcec.PrivateKey,
+func (l *FloorLedger) SignReplacementVoucher(ownerKey *btcec.PrivateKey,
 	treeID [32]byte, source *tree.Leaf, floor uint64,
 	paymentHash *[32]byte) ([]byte, error) {
 
@@ -294,12 +329,25 @@ func (l *FloorLedger) approve(treeID [32]byte, cur, next *tree.Tree) error {
 }
 
 // approveWrite applies the operator's ledger, if the state carries one, to a
-// transition the operator co-signs. Only a merge-capable tree needs it.
+// transition the operator co-signs, and starts the quiet period of every
+// leaf it changes. The operator signs after this returns, so the quiet
+// period starts here, even if the write is never signed. Only a
+// merge-capable tree needs it.
 func (st *TreeState) approveWrite(r rules, next *tree.Tree) error {
 	if st.Ledger == nil || !r.merge {
 		return nil
 	}
-	return st.Ledger.approve(r.treeID, st.Tree, next)
+	q := st.Ledger.quiet
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	// A refused write must not start a quiet period, so the ledger goes
+	// first. If the record then fails, the write is refused and what is
+	// left in the ledger can only refuse more.
+	if err := st.Ledger.approve(r.treeID, st.Tree, next); err != nil {
+		return err
+	}
+	return q.record(r.treeID, st.OutPoint, r.changedLeaves(st.Tree, next))
 }
 
 // approveCarve refuses a carve whose claim leaf has a body, or an owner key

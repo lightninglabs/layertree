@@ -363,7 +363,9 @@ re-litigated by accident. Details are in `design/review.md` (F-numbers).
     source's body. In the same way, a body can have merge vouchers or be
     what a carve leaves of its source, never both (F54). A leaf can still
     have both kinds of voucher over its present body (9.6.3). (c) Writes of the source need a quiet period
-    (F51), which no code enforces. (d) `NONNEG` before every `0xC0`
+    (F51). The owner reviewed the rule and asked for it to be checked
+    in code for both parties. `QuietPeriod` does that, except that a
+    write is signed only over a final state (9.5). (d) `NONNEG` before every `0xC0`
     lock-time check (F50), instead of excluding three heights. (e) Guard
     removal tests, TLA+ and P models, and an obligations register. This
     supersedes decision 29's rule that the operator advances `L`'s `seq`

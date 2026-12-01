@@ -126,7 +126,8 @@ func (r rules) reclaimable(l *tree.Leaf) bool {
 // exit to the source's exit key, neither leaf may be at SEQ_FINAL, the
 // target may not be reclaimable, and floor is zero or at least DUST_MIN.
 // Nobody signs the transaction; the voucher, from
-// FloorLedger.SignMergeVoucher, is checked before anything is built.
+// SignPaymentVoucher or SignReplacementVoucher, is checked before anything
+// is built.
 func BuildMerge(st *TreeState, srcPos, tgtPos, floor uint64, voucherSig []byte,
 	preimage *[32]byte, opts *TxOpts) (*Spend, *tree.Tree, error) {
 

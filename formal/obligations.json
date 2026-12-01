@@ -333,9 +333,15 @@
       "go:TestFloorLedgerNewLeaf",
       "go:TestCarveVoucherReplaysMerge",
       "go:TestCarveResidualRevivesMerge",
-      "go:TestCarveNeedsNewPair"
+      "go:TestCarveNeedsNewPair",
+      "go:TestQuietPeriod",
+      "go:TestQuietPeriodBlockBetweenChecks",
+      "go:TestQuietPeriodLock",
+      "go:TestBuildersStartQuietPeriod",
+      "go:TestTransferStartsNoQuietPeriod",
+      "go:TestReleasePreimageVoucher"
     ],
-    "accepted_risk": "The ledger enforces rules 1, 2, 4 and 5 of 9.5 if the operator signs its vouchers through it and sets it on its builders. Nothing stops the operator from calling SignVoucher, SignVoucherH or msg.Voucher.Sign instead. Rule 3 is enforced only in part, and 9.5 lists what is not checked. No code stops the operator from signing two versions of a write built before its replacement vouchers, and TLA+ signs each write and its replacement vouchers in one step. Nothing models or proves that the records cover every order of signatures. No code enforces the quiet period, because no code here watches the chain. TLA+ covers one pair, at most two outstanding writes and reorganisations of at most two blocks. It does not cover the write that creates P, carve vouchers on P, a second pair, or reclaim and re-join."
+    "accepted_risk": "The ledger enforces rules 1, 2, 4 and 5 of 9.5 if the operator signs its vouchers through it and sets it on its builders. Nothing stops the operator from calling SignVoucher, SignVoucherH or msg.Voucher.Sign instead. Rule 3 is enforced only in part, and 9.5 lists what is not checked. No code stops the operator from signing two versions of a write built before its replacement vouchers, and TLA+ signs each write and its replacement vouchers in one step. Nothing models or proves that the records cover every order of signatures. QuietPeriod refuses the operator's new vouchers and the recipient's releases during a quiet period, or from a source that is not in the latest final state. It relies on the caller's view of the chain, path checks and use of SignReplacementVoucher, and nothing stops a party from acting without it. It does not check that a write is signed only over a final state. TLA+ covers one pair, at most two outstanding writes and reorganisations of at most two blocks. It does not cover the write that creates P, carve vouchers on P, a second pair, or reclaim and re-join."
   },
   {
     "gap": "Fixed by the rule change: the merge target's exit key (7.5.4 rule 2) and the transfer sibling's (7.9 rule 8)",

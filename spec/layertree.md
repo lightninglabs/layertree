@@ -3165,7 +3165,24 @@ payments already released. Without this, a level computed from a decrease
 that has not confirmed can be redeemed at the old amount, and a payment
 released on the old body is lost when the write confirms. A merge and a
 7.9 rule 8 transfer are payments to the recipient, not writes in this
-sense. In `formal/tla/FloorRule.tla`, both parties are safe under these
+sense.
+
+Each party MUST keep a durable record of the tree output each write
+spends, made before it signs the write. It MUST check the record and then
+its **latest final state**, in that order, and act on the result before it
+signs another write. The latest final state is the tree output whose
+creation is final and that no final transaction spends. The operator signs
+a merge voucher for a new payment, and the recipient releases a preimage,
+only if every output recorded for the source has settled and the source is
+in that state. An output has settled once a final transaction spends it,
+or conflicts with the transaction that created it or one of that
+transaction's ancestors. An older final state is not enough, since a later
+write may have changed the source. If the states were checked in the other
+order, a write could become final in between, and the party would act on
+the source as it was before that write. A party that cannot tell MUST NOT
+sign or release.
+
+In `formal/tla/FloorRule.tla`, both parties are safe under these
 rules for one source, at most two outstanding writes and reorganisations
 of up to two blocks. The model starts with the source already final, so
 it does not cover its creation. Removing rule 1, the replacement vouchers, the quiet
@@ -3179,11 +3196,11 @@ records for rules 1, 2, 4 and 5 do not depend on what has confirmed, so
 they need no view of the chain. The five rules protect the operator, and
 it signs everything they cover, so only the operator loses by breaking
 one. `FloorLedger` in `txn/floors.go` implements rules 1, 2, 4 and 5. An
-operator
-of such a tree MUST sign its merge vouchers with `SignMergeVoucher` and
-its carve vouchers with `SignCarveVoucher`, which record what they sign
-first, and MUST set `TreeState.Ledger`, so that the builders check the
-record. `SignVoucher`, `SignVoucherH` and `Voucher.Sign` in `msg` keep no
+operator of such a tree MUST sign merge vouchers for new payments with
+`SignPaymentVoucher`, those that cover only released payments with
+`SignReplacementVoucher`, and its carve vouchers with `SignCarveVoucher`.
+These record what they sign first. It MUST also set `TreeState.Ledger`, so
+that the builders check the record. `SignVoucher`, `SignVoucherH` and `Voucher.Sign` in `msg` keep no
 record and are for other owners. The ledger enforces rule 3 in part. It
 refuses a new leaf whose pair has had a merge voucher. In a write, it also
 refuses one whose pair another leaf of the new state has, and in a carve,
@@ -3193,7 +3210,31 @@ leaf left without a merge voucher. It lets a write create a leaf with a
 pair that a carve voucher gives its claim leaf, and it does not tell a
 second claim leaf with that pair from a rebuilt voucher. Rule 4 bars all
 of these last leaves from having merge vouchers. The operator keeps the
-rest of rule 3 itself, and each party keeps the quiet period itself.
+rest of rule 3 itself.
+
+`QuietPeriod` in `txn/quiet.go` checks the quiet period for both parties.
+Each has its own, with its own store and its own view of what is final,
+and one MUST serve everything that signs writes or makes payments for that
+party. The operator's ledger cannot be created without one. The builders
+record every leaf a co-signed write changes when they build it, so a write
+that is built and never signed also starts a quiet period, which lasts
+until the output it would spend has settled. `SignPaymentVoucher` refuses
+during one. A recipient MUST sign each transaction that changes its source
+inside `SignWrite`, and MUST release preimages with `ReleasePreimage`,
+which also checks that the voucher is over the source in that state and
+is redeemed by the preimage. Each holds one lock from its check to its
+signature or release.
+
+The code relies on the caller for the rest. The caller supplies a correct
+view of the chain, and checks the source's path to the tree output and
+that the tree carries `tree_id`. It uses `SignReplacementVoucher` only for
+released payments. A recipient records each payment as released before
+it sends the preimage, checks that replacement vouchers cover all of them
+before it signs a write, and makes the other checks of 9.6.3 rule 2.
+Nothing stops a party from signing or releasing without these functions.
+They do not check that a write is signed only over a final state of its
+source, so each party checks that itself. Exits, evictions, reclaims and
+carves are not recorded unless a recipient signs them inside `SignWrite`.
 
 ### 9.6 Vouchers
 
@@ -3402,7 +3443,7 @@ payment whose preimage has been released. Then:
    `P`'s body and voids its merge vouchers. The operator cannot replace
    them until `P` has another body (9.5 rule 5).
 2. Before releasing a preimage the recipient MUST verify, against the
-   tree in a state it treats as final (10.11), that `P` is reclaimable and
+   tree in its latest final state (9.5, 10.11), that `P` is reclaimable and
    is `L`'s sibling, that
    `P.exit_key = L.owner_key = L.exit_key` is its own key, that `L` is
    not reclaimable, that neither `P` nor `L` has `seq = SEQ_FINAL`, that

@@ -233,6 +233,8 @@ releases a payment on the old body, it loses the payment when the write
 confirms. So no payment is signed or released on the pair from the
 signatures until the outcome is final, and the write is signed only over
 a final state of `P` (9.5, *Quiet period*; `formal/tla/FloorRule.tla`).
+`QuietPeriod` in `txn/quiet.go` refuses `O`'s new vouchers and `R`'s
+releases until then, but leaves the last condition to each party.
 The write that creates `P` needs the same wait: if a reorganisation
 removed `P` after the preimage was out, `V_k` would have no source. The
 model starts after that point and does not cover it.

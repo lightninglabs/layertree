@@ -916,8 +916,10 @@ competing writes give one new body different amounts, no level is right
 for both. And if a payment is released on the old body while a write to a
 new one is pending, the recipient loses it. Status: spec 0.17.0 adds the
 quiet period (9.5, 9.6.3). Writes are signed only over a final state, and
-no payment is signed or released until the outcome is final. No code
-enforces it. Found by `formal/tla/FloorRule.tla`. That did not cover
+no payment is signed or released until the outcome is final. `QuietPeriod`
+in `txn/quiet.go` refuses new vouchers and preimage releases until then,
+and requires the source to be in the party's latest final state. It does
+not check that a write is signed only over a final state (9.5). Found by `formal/tla/FloorRule.tla`. That did not cover
 replacement vouchers, which the quiet period exempts. If the operator
 signed two versions of a write that gave one new body 190,000 and 120,000
 sat, a replacement for 50,000 computed from the lower one paid 120,000.

@@ -25,9 +25,13 @@ Decisions up to 0.15.2 are in `design/status.md`.
   under the new rules have different taptree roots. No FULL script in the
   reference set changed, so `taptree_full_d4` did not move.
 - **Go API.** `BuildMerge` takes a level of the source. `tree.VoucherMMsg` takes
-  the source and the level. Merge vouchers are signed through
-  `FloorLedger.SignMergeVoucher`, and an operator's carve vouchers through
-  `FloorLedger.SignCarveVoucher`. `FloorRecord` has a new `Carved` field,
+  the source and the level. An operator signs merge vouchers for new
+  payments with `FloorLedger.SignPaymentVoucher`, those that cover only
+  released payments with `SignReplacementVoucher`, and carve vouchers with
+  `SignCarveVoucher`. `NewFloorLedger` also needs a `QuietPeriod`, made
+  from the party's view of the chain (`Finality`) and a durable
+  `WriteStore`. A recipient has its own, and uses its `SignWrite` and
+  `ReleasePreimage`. `FloorRecord` has a new `Carved` field,
   which a `FloorStore` must save. `TreeState.Ledger` is a `*FloorLedger`,
   which the co-signed builders consult. `SigningRound.Send` takes a
   `NonceUse`. `JoinOffer.VerifyMember` takes the expected depth.
@@ -72,9 +76,18 @@ Decisions up to 0.15.2 are in `design/status.md`.
 - **Writes of the source that have not settled.** A level computed from a
   decrease that has not confirmed can be redeemed at the old amount, and a
   payment released on the old body is lost if a pending write replaces it.
-  9.5 now requires a quiet period. It also covers the write that creates
+  9.5 now requires a quiet period, and `QuietPeriod` checks it. During
+  one, the operator's `SignPaymentVoucher` and the recipient's
+  `ReleasePreimage` refuse. Both also refuse if the source is not in the
+  latest final state, or the chain or the store cannot answer. A write
+  that the operator builds and never signs also starts a quiet period,
+  until the output it would spend has settled. The quiet period also
+  covers the write that creates
   the source, and the recipient now checks a final state instead of a
-  confirmed one. No code enforces it. Each party has to keep it.
+  confirmed one. Both parties have to use these functions with a correct
+  view of the chain. The code cannot tell whether a replacement voucher
+  covers only released payments. It does not check that a write is signed
+  only over a final state. 9.5 has the full list.
 - **Two versions of one write of the source.** If the operator signed two
   writes that gave the same new body different amounts, a replacement
   voucher computed from the lower one overpaid when the higher one
