@@ -1,0 +1,139 @@
+# Changelog
+
+Versions are those of `spec/layertree.md`. Appendix C
+(`spec/channel-leaves.md`) has its own version, given with each entry.
+Decisions up to 0.15.2 are in `design/status.md`.
+
+## 0.17.0 (Appendix C 0.7.0)
+
+### Incompatible changes
+
+- **A merge voucher now names the level of its source.** In 0.16.0 and
+  earlier, `CLAIM^m` and `CLAIM^hm` raised the target to a signed level. They
+  now lower the source to a signed level `Y` and give the difference to the
+  target. The message is
+  `H(tree_id || body(source) || le64(Y) [|| payment_hash])`. The new tags are
+  `LayerTree/voucher-merge-floor` and
+  `LayerTree/voucher-merge-floor-hashlock`. The old tags are retired. Old
+  vouchers cannot be redeemed in a 0.17.0 tree, and no 0.17.0 rule protects
+  a tree that carries the old scripts. An operator with such a tree should
+  stop issuing merge vouchers there (7.5.4).
+- **`0xC0` lock-time checks reject a negative zero.** `EXIT_K`,
+  `EVICT_SUBTREE_h`, `RECLAIM_1` and the reclaim form of `REWRITE_h` change in
+  the MID, MIN and CCV `0xC0` tiers that have them, and so do the `DETACH_h`
+  scripts that commit to them. Each check grows by 4 bytes. Trees created
+  under the new rules have different taptree roots. No FULL script in the
+  reference set changed, so `taptree_full_d4` did not move.
+- **Go API.** `BuildMerge` takes a level of the source. `tree.VoucherMMsg` takes
+  the source and the level. Merge vouchers are signed through
+  `FloorLedger.SignMergeVoucher`. `TreeState.Ledger` is a `*FloorLedger`,
+  which the co-signed builders consult. `SigningRound.Send` takes a
+  `NonceUse`. `JoinOffer.VerifyMember` takes the expected depth.
+
+### Security fixes
+
+- **A merge voucher could pay more than once ([#19](https://github.com/lightninglabs/layertree/issues/19)).** The recipient could
+  lower the target, or drain it and put its old body back at a lower amount,
+  and redeem the same voucher again. It needed no operator signature. On
+  compiled FULL, MID and CCV scripts, a voucher for 50,000 sat paid 110,000.
+  0.16.0 required a decrease to raise `seq`, which could not stop it. The new
+  rule keeps the record in the source, so nothing done to the target changes
+  what a voucher pays. The operator must not raise, move or bring back a body
+  it has signed a level for, and must not sign a level for a body it has
+  raised (9.5, `FloorLedger`). `SPLIT` and the builders' other carves
+  check the claim leaf against the same record. A carve voucher signed
+  with `SignVoucher` is not checked.
+- **Writes of the source that have not settled.** A level computed from a
+  decrease that has not confirmed can be redeemed at the old amount, and a
+  payment released on the old body is lost if a pending write replaces it.
+  9.5 now requires a quiet period. It also covers the write that creates
+  the source, and the recipient now checks a final state instead of a
+  confirmed one. No code enforces it. Each party has to keep it.
+- **Early eviction and reclaim under `0xC0`.** With `evict_after` at 128,
+  32,768 or 8,388,608, a witness could give the height as a negative zero,
+  which `OP_CHECKLOCKTIMEVERIFY` reads as 0. A miner that ignored
+  `MINIMALDATA` could include the spend at any height. On mainnet only
+  8,388,608 is still ahead, by about 140 years. `RECLAIM_1` and the
+  reclaim form of `REWRITE_h` would have given the pending leaf's value to
+  the operator.
+- **A negative zero as a merge level.** The new merge scripts need the same
+  check on `Y`. Without it, a voucher for 32,768 would empty its source.
+- **Exit-key consent ([#17](https://github.com/lightninglabs/layertree/issues/17)).** The option compilers derive `REWRITE_h^x` from
+  all the consent options, so no option set can also emit the plain form.
+- **Totals above 21 million BTC ([#31](https://github.com/lightninglabs/layertree/issues/31)).** The builders signed transactions whose
+  inputs or outputs totalled more than consensus allows. They now refuse
+  to.
+- **Nonces across a restart ([#33](https://github.com/lightninglabs/layertree/issues/33)).** `SigningRound.Send` records a nonce's use
+  in a durable journal before it lets the caller send a signature (C.3.6).
+  The file journal locks its file, so a second open of it fails. A journal
+  restored from an old backup is not protected.
+- **Join proofs ([#20](https://github.com/lightninglabs/layertree/issues/20)).** The depth a joiner expects is now mandatory, so a
+  short proof cannot be accepted because the check was left out.
+
+### Specification
+
+- The descendant limit that sizes the exit and HTLC budgets is stated
+  correctly ([#24](https://github.com/lightninglabs/layertree/issues/24); 10.5, C.4.4, C.9.5).
+- 9.6.3 funds a pending leaf for its whole window before the first voucher.
+  The headroom rule of `DUST_MIN` and the one-satoshi top-up that could block
+  a merge voucher are gone.
+- 10.6 no longer says that BIP-65 makes `NONNEG` unnecessary on
+  `evict_after`.
+
+### Verification
+
+- **Lean:** 105 audited theorems, up from 72 in 0.15.2. `Script.lean` states
+  what single script checks establish, and gives a counterexample where a
+  fix depends on one.
+- **Guard removal:** `tools/test_guards.py` removes a check from a compiled
+  script and requires a correctly signed attack to succeed, then requires
+  the real script to refuse it ([#14](https://github.com/lightninglabs/layertree/issues/14), [#16](https://github.com/lightninglabs/layertree/issues/16), [#18](https://github.com/lightninglabs/layertree/issues/18), the merge level and
+  every `0xC0` lock-time check).
+- **TLA+ (`formal/tla/`):** merge replay, the floor rule and `chan_id`
+  reuse ([#19](https://github.com/lightninglabs/layertree/issues/19), [#30](https://github.com/lightninglabs/layertree/issues/30)). There are 30 configurations. Each safe one is explored
+  completely, and each one with a needed rule removed breaks a named
+  property.
+- **P (`formal/p/`):** time, signing, towers, pinning, sighashes and anchors
+  ([#15](https://github.com/lightninglabs/layertree/issues/15), [#23](https://github.com/lightninglabs/layertree/issues/23), [#24](https://github.com/lightninglabs/layertree/issues/24), [#27](https://github.com/lightninglabs/layertree/issues/27), [#28](https://github.com/lightninglabs/layertree/issues/28), [#29](https://github.com/lightninglabs/layertree/issues/29), [#33](https://github.com/lightninglabs/layertree/issues/33)). There are 22 cases.
+- **Obligations:** `formal/obligations.json` says who enforces each assumption
+  the Lean model makes, who loses if it fails, and the evidence or the risk
+  accepted. `formal/check_obligations.py` checks it against the README.
+- **References:** the Go code is checked against btcd's consensus rules and a
+  second tree implementation, its decoders are fuzzed, and
+  `tools/test_options.py` and `tools/test_conformance.py` are new.
+  `OP_NOT` and `OP_0NOTEQUAL` in the simulator now read a `0xC0` operand as a
+  number, as btcd does ([#36](https://github.com/lightninglabs/layertree/issues/36)).
+- **CI:** the Lean step used to pass when `lake build` failed. It now stops
+  there. The new suites, the obligations check, TLC and P run too.
+
+### Known limits
+
+- Nothing proves that the compiled scripts match the model. A shared bug in
+  a generator and the simulator could go unnoticed.
+- The TLA+ and P models are small. P samples schedules, and neither models
+  everything the protocol can do. `formal/obligations.json` records the
+  risks this leaves.
+- The scripts cannot check which signature hash type a signer used
+  ([#26](https://github.com/lightninglabs/layertree/issues/26)).
+
+## 0.16.0 (Appendix C 0.6.0)
+
+Not released: 0.17.0 replaces it. This is the first version of pull request
+37. Its fixes for [#17](https://github.com/lightninglabs/layertree/issues/17), [#19](https://github.com/lightninglabs/layertree/issues/19) and [#24](https://github.com/lightninglabs/layertree/issues/24) were incomplete and are finished in
+0.17.0.
+
+- **Scripts:** a `NONNEG` check on `seq` in `0xC0` carves ([#14](https://github.com/lightninglabs/layertree/issues/14)), an input 0
+  check in CCV ([#16](https://github.com/lightninglabs/layertree/issues/16)), size checks in MIN's rebuilt sighash ([#18](https://github.com/lightninglabs/layertree/issues/18)), and
+  minimal encoding of -1 ([#22](https://github.com/lightninglabs/layertree/issues/22)).
+- **Trees and proofs:** `Proof.Verify` checks depth and height ([#20](https://github.com/lightninglabs/layertree/issues/20)), trees
+  of depth 64 work ([#21](https://github.com/lightninglabs/layertree/issues/21)), and the `0xC0` sparse nonce range is exact
+  ([#25](https://github.com/lightninglabs/layertree/issues/25)).
+- **Transactions:** duplicate outpoints, bad amounts and oversized MIN
+  elements are refused ([#31](https://github.com/lightninglabs/layertree/issues/31)), as are cohorts of height 0 ([#32](https://github.com/lightninglabs/layertree/issues/32)).
+- **Channels:** limits on HTLC expiry, state numbers, anchors and epochs
+  ([#15](https://github.com/lightninglabs/layertree/issues/15), [#27](https://github.com/lightninglabs/layertree/issues/27), [#29](https://github.com/lightninglabs/layertree/issues/29), [#30](https://github.com/lightninglabs/layertree/issues/30)), rules for multi-input HTLC claims ([#28](https://github.com/lightninglabs/layertree/issues/28)),
+  and checks on channel messages and joins ([#33](https://github.com/lightninglabs/layertree/issues/33)).
+- **Documented behaviour:** `Follow` across detaches and multi-step spends
+  ([#23](https://github.com/lightninglabs/layertree/issues/23)), the signer's hash type ([#26](https://github.com/lightninglabs/layertree/issues/26)), reclaim-form branches ([#34](https://github.com/lightninglabs/layertree/issues/34)), and
+  partial vouchers after a detach ([#35](https://github.com/lightninglabs/layertree/issues/35)).
+- **Simulator and models:** closer to BIP-341, BIP-441 and BIP-443 ([#36](https://github.com/lightninglabs/layertree/issues/36)).

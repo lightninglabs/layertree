@@ -91,7 +91,7 @@
         ]
       },
       {
-        "title": "MID: about 1,355 vB",
+        "title": "MID: about 1,356 vB",
         "caption": "MID keeps today's tapscript rules and adds OP_CAT, OP_TX, OP_CHECKSIGFROMSTACK and OP_TWEAKADD. Numbers are limited to four bytes, so a leaf arrives as seven separate fields that the script joins back together, and sums carry padding. It supports every transition, with a cohort sweep or rewrite capped at 32 full positions per spend by the stack limit.",
         "ops": [
           {"op": "path", "pos": 2},
@@ -103,7 +103,7 @@
         ]
       },
       {
-        "title": "MIN: about 1,473 vB",
+        "title": "MIN: about 1,480 vB",
         "caption": "MIN adds only OP_CAT and OP_TWEAKADD. With no opcode to read the transaction, the script assembles the transaction's signature message itself and checks a signature over it, so the real transaction must match what the script assembled. It has only the exit and SPLIT.",
         "ops": [
           {"op": "path", "pos": 2},
@@ -115,7 +115,7 @@
         ]
       },
       {
-        "title": "CCV: about 908 vB",
+        "title": "CCV: about 909 vB",
         "caption": "CCV uses OP_CHECKCONTRACTVERIFY, which checks directly that an input or an output commits to a given piece of data, here the root. OP_TX remains for amounts. It needs no elliptic-curve opcodes and has the smallest exit.",
         "ops": [
           {"op": "path", "pos": 2},
@@ -161,9 +161,9 @@
       </thead>
       <tbody>
         <tr><td>FULL</td><td>new tapleaf version restoring the disabled opcodes (BIP-441), <code>OP_TX</code>, <code>OP_CHECKSIGFROMSTACK</code> (BIP-348), elliptic-curve opcodes</td><td>every transition</td><td class="num">2,101 / 902</td><td class="num">1,020</td></tr>
-        <tr><td>MID</td><td><code>OP_CAT</code>, <code>OP_TX</code>, <code>OP_CHECKSIGFROMSTACK</code>, <code>OP_TWEAKADD</code> (BIP-449)</td><td>every transition; sums under 2<sup>31</sup> sat (about 21.47 BTC per tree), and a cohort sweep or rewrite of at most 32 full positions per spend</td><td class="num">3,367 / 978</td><td class="num">1,355</td></tr>
-        <tr><td>MIN</td><td><code>OP_CAT</code>, <code>OP_TWEAKADD</code></td><td>exit and <code>SPLIT</code> as built; no vouchers, no channel leaves</td><td class="num">3,640 / 1,175</td><td class="num">1,473</td></tr>
-        <tr><td>CCV</td><td><code>OP_CHECKCONTRACTVERIFY</code> (BIP-443), <code>OP_TX</code>; <code>OP_CHECKSIGFROMSTACK</code> for vouchers only</td><td>every transition, in either numerics; under the four-byte numerics the same 32-position cap as MID</td><td class="num">1,716 / 838</td><td class="num">908</td></tr>
+        <tr><td>MID</td><td><code>OP_CAT</code>, <code>OP_TX</code>, <code>OP_CHECKSIGFROMSTACK</code>, <code>OP_TWEAKADD</code> (BIP-449)</td><td>every transition; sums under 2<sup>31</sup> sat (about 21.47 BTC per tree), and a cohort sweep or rewrite of at most 32 full positions per spend</td><td class="num">3,371 / 978</td><td class="num">1,356</td></tr>
+        <tr><td>MIN</td><td><code>OP_CAT</code>, <code>OP_TWEAKADD</code></td><td>exit and <code>SPLIT</code> as built; no vouchers, no channel leaves</td><td class="num">3,668 / 1,175</td><td class="num">1,480</td></tr>
+        <tr><td>CCV</td><td><code>OP_CHECKCONTRACTVERIFY</code> (BIP-443), <code>OP_TX</code>; <code>OP_CHECKSIGFROMSTACK</code> for vouchers only</td><td>every transition, in either numerics; under the four-byte numerics the same 32-position cap as MID</td><td class="num">1,722 / 838</td><td class="num">909</td></tr>
         <tr><td><em>CCV + Merkle-sum opcode</em></td><td>CCV plus one purpose-built Merkle-sum opcode (<code>OP_MERKLESUMUPDATE</code>, not yet proposed; <code>design/native-opcodes.md</code>)</td><td>measured for the exit and the single join; script size is constant in depth, so a key-addressed tree can grow past 2<sup>16</sup> (<a href="scaling.html">scaling</a>)</td><td class="num">252 / 225 (six-leaf tree)</td><td class="num">388, about 540 with 65,536 members</td></tr>
       </tbody>
     </table>

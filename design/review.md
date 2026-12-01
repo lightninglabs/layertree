@@ -876,6 +876,56 @@ or the issuer reissues. The operator gains nothing from it. Requiring an
 amount-only rewrite to raise by at least `DUST_MIN` would close it; that
 is a rule change left to the owner.
 
+### F49. The recipient could make a merge voucher pay again without the operator
+
+Up to 0.16.0 a merge voucher named an amount to raise the target to, so
+the target's amount was the only record of the payment (issue 19). The
+target is the recipient's. It could carve the target down, drain it into
+its own slot under its old body at a lower amount, and redeem the same
+signature again. Lowering the target before the first redemption also
+overpaid. On compiled FULL, MID and CCV scripts a voucher for 50,000 sat
+paid 110,000. 0.16.0's rule, and a ledger of the target's `seq`, cover
+only writes the operator co-signs, and it co-signs none of these. Status:
+fixed in spec 0.17.0. The voucher names a level of the source and nothing
+of the target (7.5.4), under new tags, and 9.5 has the floor rule.
+`TestMergeVoucherPaysWhatWasSigned` runs without the ledger. Lean:
+`merge_spent_stays_spent`, `merge_target_free`. `formal/tla/MergeReplay.tla`
+compares the designs.
+
+### F50. A negative zero passed the `0xC0` lock-time checks
+
+The `0xC0` scripts took `evict_after` as a number and `PADZ` bytes and
+checked the number with `OP_CHECKLOCKTIMEVERIFY`. 10.6 relied on BIP-65
+to reject negative operands, but it accepts a negative zero. At 128, 32,768
+and 8,388,608 a negative zero also has the leaf's bytes. If a miner
+ignored `MINIMALDATA`, those leaves could be evicted or, in `RECLAIM_1`
+and the reclaim branch of `REWRITE_h`, taken by the operator at any
+height. On mainnet only the last is still to come. Status: fixed in spec
+0.17.0, with `NONNEG` before every such check (4 bytes each).
+`tools/test_guards.py` runs the attack in MIN, MID and CCV `0xC0`, with
+the check removed and with the scripts as compiled.
+`script/numeric_test.go` checks the number rules against btcd. The same
+check is needed on the level `Y` of the new merge scripts.
+
+### F51. A pending write of the source made a signed level ambiguous
+
+The floor rule does not cover when a co-signed write of the source
+confirms. If the operator computes a level from a decrease that has not
+confirmed, the voucher can be redeemed at the old amount. If two
+competing writes give one new body different amounts, no level is right
+for both. And if a payment is released on the old body while a write to a
+new one is pending, the recipient loses it. Status: spec 0.17.0 adds the
+quiet period (9.5, 9.6.3). Writes are signed only over a final state, and
+no payment is signed or released until the outcome is final. No code
+enforces it. Found by `formal/tla/FloorRule.tla`.
+
+### F52. The Lean CI step passed when the build failed
+
+`lake build | tee build.log && ! grep -q sorryAx build.log` took its
+status from `tee`. If the build stopped before the axiom audit, the log
+had no `sorryAx` and the step passed. Status: fixed. The step sets
+`pipefail`.
+
 ## 3. Things deliberately left out
 
 * Aggregate per-node keys for cooperative subtree replacement (spec 13.5):

@@ -277,7 +277,7 @@
       \only<2>{The witness carries C's leaf and three siblings: D, the node over A and B, the node over the right half. Folding gives $8 \to 16 \to 21$: the committed root.}
       \only<3>{Fold again with $\varnothing$ in C's place, same siblings: $2 \to 10 \to 15$.}
       \only<4>{Output 0 recreates the tree with exactly 15; output 1 pays C's exit key 6.\\[0.5em]
-        \textbf{Depth 16: 1,020 vB (FULL), 908 (CCV), about 520 (CCV + hypothetical Merkle-sum opcode, MSU).}\\[0.2em]\muted{\scriptsize MSU: full dense depth-16 tree; 541 at $2^{16}$ members, key-addressed.}\\[0.3em]
+        \textbf{Depth 16: 1,020 vB (FULL), 909 (CCV), about 520 (CCV + hypothetical Merkle-sum opcode, MSU).}\\[0.2em]\muted{\scriptsize MSU: full dense depth-16 tree; 541 at $2^{16}$ members, key-addressed.}\\[0.3em]
         \muted{Exact-payout trees (\tr{EXIT}$^=$) pay fees from a separate input, so nobody can shave a payout.}}
       \only<5>{\textbf{\tr{EXIT}$_K^t$}: the owner signs once, off-chain, over $H_{\mathrm{exit}}(\text{tree\_id}\,\|\,\text{body(leaf)})$.
         A tower builds and rebuilds the exit with the owner offline.
@@ -521,9 +521,9 @@
         \only<1>{\LTtree[region=1/1,regionlabel={receive pair},out={tree output, 23}]{Op/4/op/, Q/3/n/, P/10/pend/until T, L/1/land/, X/5/n/, -/0/e/, -/0/e/, -/0/e/}
           \LTbadge{2}{op owns}{op}\LTbadgeB{2}{R exits}{exit}\LTbadge{3}{R's own}{voucher}}
         \only<2>{\LTtree[region=1/1,regionlabel={receive pair},out={tree output, 23}]{Op/4/op/, Q/3/n/, P/10/pend/until T, L/1/land/, X/5/n/, -/0/e/, -/0/e/, -/0/e/}
-          \LTbadge{3}{V$_1$: L$\to$4}{hash}\LTbadgeB{3}{locked to $H_1$}{hash}}
+          \LTbadge{2}{V$_1$: P$\to$7}{hash}\LTbadgeB{2}{locked to $H_1$}{hash}}
         \only<3>{\LTtree[region=1/1,regionlabel={receive pair},out={tree output, 23}]{Op/4/op/, Q/3/n/, P/10/pend/until T, L/1/land/, X/5/n/, -/0/e/, -/0/e/, -/0/e/}
-          \LTbadge{3}{V$_2$: L$\to$6}{hash}\LTbadgeB{3}{locked to $H_2$}{hash}}
+          \LTbadge{2}{V$_2$: P$\to$5}{hash}\LTbadgeB{2}{locked to $H_2$}{hash}}
         \only<4>{\LTtree[region=1/1,regionlabel={settled},out={tree output, 23}]{Op/4/op/, Q/3/n/, P/5/pend/until T, L/6/new/, X/5/n/, -/0/e/, -/0/e/, -/0/e/}
           \LTbadge{2}{$-5$}{op}\LTbadge{3}{$+5$}{sig}}
         \only<5>{\LTtree[path=2,path2=3,region=1/1,regionlabel={tower redeems V$_2$},out={tree output, 23}]{Op/4/op/, Q/3/n/, P/5/pend/until T, L/6/new/, X/5/n/, -/0/e/, -/0/e/, -/0/e/}
@@ -534,14 +534,14 @@
     \end{column}
     \begin{column}{0.34\textwidth}
       \small
-      \only<1>{\textbf{P}, pending: owned by the operator, exits to the recipient, evictor \code{RECLAIM\_KEY}, deadline $T$. Funded with the window's expected receipts.\\[0.3em]
+      \only<1>{\textbf{P}, pending: owned by the operator, exits to the recipient, evictor \code{RECLAIM\_KEY}, deadline $T$. Funded up front with the most the window may receive.\\[0.3em]
         \textbf{L}, landing: the recipient's own leaf, long lease.}
-      \only<2>{A payment arrives (hash $H_1$). Before releasing the preimage, the recipient gets a hash-locked \hl{merge voucher}: ``raise P's sibling to 4''.
+      \only<2>{A payment arrives (hash $H_1$). Before releasing the preimage, the recipient gets a hash-locked \hl{merge voucher}: ``lower P to 7 and give the difference to its sibling''.
         Then it reveals the preimage, and the operator settles. \hl{Atomic}: neither side can walk.}
-      \only<3>{Another payment: a new voucher to an \emph{absolute} target, $L_0 + \Sigma a_i = 6$.
-        Replay is harmless: a target can only be reached once. One voucher per window, however many payments.}
+      \only<3>{Another payment: a new voucher for an \emph{absolute} level of P, $P_0 - \Sigma a_i = 5$.
+        Replay is harmless: once P is at the level, the voucher moves nothing. One voucher per window, however many payments.}
       \only<4>{\textbf{R3, the normal path.} Before $T-\Delta$ the operator's reclaim-form rewrite moves the settled total from P to L, with \emph{only the operator's signature}. Batched across many pairs. \hl{Non-interactive}: the recipient can be asleep.}
-      \only<5>{\textbf{R2, if the operator doesn't.} A tower redeems the latest voucher with the preimage (\tr{CLAIM}$^{hm}$: about 1,136 vB in FULL, 626 with the hypothetical opcode). It can only move value \emph{into} a leaf the recipient alone exits, so the tower holds no key.}
+      \only<5>{\textbf{R2, if the operator doesn't.} A tower redeems the latest voucher with the preimage (\tr{CLAIM}$^{hm}$: about 1,132 vB in FULL, 623 with the hypothetical opcode). It can only move value \emph{into} a leaf the recipient alone exits, so the tower holds no key.}
       \only<6>{\textbf{R1, after $T$.} The operator reclaims what's left of P with a \code{nLockTime} $\geq T$ (\tr{RECLAIM}$_1$), and must hold the inbound HTLCs until that confirms. Then it rolls a fresh pair.}
     \end{column}
   \end{columns}
@@ -553,7 +553,7 @@
     \toprule
     & Rule & Why it's shaped this way \\ \midrule
     \textbf{R1} & A leaf whose evictor is \code{RECLAIM\_KEY} can be removed after its deadline with no payout & the HTLC's timeout branch; a key, not a flag bit, because MID can't isolate a bit \\
-    \textbf{R2} & \tr{CLAIM}$^m$: raise the source's \emph{sibling} to an absolute target; target owner $=$ target exit $=$ source exit key & a target the operator could exit or graft could void or drain the voucher; Lean found the exit-key equality was needed \\
+    \textbf{R2} & \tr{CLAIM}$^m$: lower the source to an absolute level and give the difference to its \emph{sibling}; target owner $=$ target exit $=$ source exit key & a target the operator could exit or graft could void or drain the voucher; Lean found the exit-key equality was needed \\
     \textbf{R3} & In the reclaim-form rewrite, an even reclaimable leaf may decrease amount-only if its odd sibling rises by exactly the same, with only \code{sig\_op} & batch settlement with nobody online; any other change to a reclaimable leaf takes the R1 branch \\
     \bottomrule
   \end{tabular}
@@ -567,7 +567,7 @@
         R3 batch, 16 positions & \nPairWindowSixteen\ vB \\
         R3 batch, 64 positions & \nPairWindow\ vB \\ \midrule
         \tr{RECLAIM}$_1$ alone, $N{=}2^{16}$ & 490 vB \\
-        \tr{CLAIM}$^{hm}$ redeem, $N{=}2^{16}$ & 626 vB \\
+        \tr{CLAIM}$^{hm}$ redeem, $N{=}2^{16}$ & 623 vB \\
       \end{tabular}
     \end{column}
     \begin{column}{0.46\textwidth}
@@ -608,9 +608,9 @@
     \toprule
     Tier & Needs & Carries & Exit, $2^{16}$ \\ \midrule
     \textbf{FULL} & tapleaf \code{0xC2} (BIP-441 restored ops, 64-bit math), \code{OP\_TX}, CSFS (BIP-348), EC ops & everything & 1,020 vB \\
-    \textbf{MID} & \code{0xC0}: \code{OP\_CAT}, \code{OP\_TX}, CSFS, \code{OP\_TWEAKADD} (BIP-449) & everything; rewrite $h \leq 5$ & 1,355 vB \\
-    \textbf{MIN} & \code{0xC0}: \code{OP\_CAT}, \code{OP\_TWEAKADD}, nothing else & exit and \tr{SPLIT} & 1,473 vB \\
-    \textbf{CCV} & \code{OP\_CHECKCONTRACTVERIFY} (BIP-443) + \code{OP\_TX} (+ CSFS for vouchers), either numerics & everything & 908 vB \\
+    \textbf{MID} & \code{0xC0}: \code{OP\_CAT}, \code{OP\_TX}, CSFS, \code{OP\_TWEAKADD} (BIP-449) & everything; rewrite $h \leq 5$ & 1,356 vB \\
+    \textbf{MIN} & \code{0xC0}: \code{OP\_CAT}, \code{OP\_TWEAKADD}, nothing else & exit and \tr{SPLIT} & 1,480 vB \\
+    \textbf{CCV} & \code{OP\_CHECKCONTRACTVERIFY} (BIP-443) + \code{OP\_TX} (+ CSFS for vouchers), either numerics & everything & 909 vB \\
     \midrule
     \muted{floor} & \muted{CCV + a hypothetical \code{OP\_MERKLESUMUPDATE}} & \muted{measurement only} & \muted{about 541 vB} \\
     \bottomrule
@@ -660,8 +660,8 @@
         Specified and measured in the simulator behind a \code{hypothetical} flag (\nChecksMSU\ checks).
         Quarantined from every tier and golden vector.
         Nobody has proposed it for Bitcoin.\\[0.4em]
-        Later slides mark the figures that use it (541, 626, 547 vB). The rest are FULL or the named tier.\\[0.4em]
-        626 and 547 also assume a proof that can start above height 0; without that, about 480 vB more per merge or rewrite.
+        Later slides mark the figures that use it (541, 623, 547 vB). The rest are FULL or the named tier.\\[0.4em]
+        623 and 547 also assume a proof that can start above height 0; without that, about 480 vB more per merge or rewrite.
       \end{block}
     \end{column}
   \end{columns}
@@ -817,7 +817,7 @@
     \item \textbf{Level with a Lightning force close in bytes only with the hypothetical opcode} (541 against 530 vB; FULL is about twice), but one transaction and one block against three and about a day.
     \item \textbf{A non-cooperative mass exit from one big tree.} Exits serialise through one output; transaction-tree branches unroll in parallel.
     \item \textbf{On-chain payments.} An \tr{UPDATE} is about 1,030 vB (FULL; about 524 with MSU). Value has to move off-chain: channel leaves, vouchers, or batched rewrites.
-    \item \textbf{It needs opcodes that aren't active.} With today's proposals the cheapest exit is CCV's 908 vB; the 541 vB figures assume an opcode nobody has proposed.
+    \item \textbf{It needs opcodes that aren't active.} With today's proposals the cheapest exit is CCV's 909 vB; the 541 vB figures assume an opcode nobody has proposed.
     \item \textbf{Joining needs the operator.} No liveness guarantee for getting in, only for getting out.
   \end{itemize}
 \end{frame}

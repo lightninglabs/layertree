@@ -344,8 +344,8 @@ has the analysis.
 That leaves one payment of trust between the operator settling the HTLC
 and signing the voucher. The pending-leaf receive closes it: a pending leaf
 owned by the operator but exiting to the recipient, a merge voucher
-(`CLAIM^m`) that lifts the recipient's own leaf to an absolute target,
-reclaimable by the operator only after a deadline (`RECLAIM_1`), and a
+(`CLAIM^m`) that lowers it to a stated amount and gives the difference to
+the recipient's own leaf, reclaimable by the operator only after a deadline (`RECLAIM_1`), and a
 batch settlement of a whole window in one `REWRITE_h`. It's an HTLC that
 lives in the tree. [`design/pending-receive.md`](design/pending-receive.md)
 walks the flows.
@@ -403,7 +403,7 @@ measurement of where the floor is, not a tier anything depends on.
 
 | Operation | FULL | CCV + `OP_MERKLESUMUPDATE` |
 |---|---|---|
-| Exit alone, 65,536 members | 1,020 vB (MID 1,355, MIN 1,473, CCV 908) | 541 vB |
+| Exit alone, 65,536 members | 1,020 vB (MID 1,356, MIN 1,480, CCV 909) | 541 vB |
 | Exit alone, ~1M members | about 1,150 vB | 581 vB |
 | Each doubling of the membership | about 32 vB | about 10 vB |
 | Two exits batched | 842 vB each | not measured |
@@ -475,9 +475,9 @@ Merkle-sum opcode, shows the floor:
 | Tier | Opcodes | Exit at depth 16 | Notes |
 |---|---|---|---|
 | FULL | tapleaf `0xC2` (BIP-441 restored opcodes), `OP_TX`, `OP_CHECKSIGFROMSTACK`, EC point ops | 1,020 vB | every transition; the reference |
-| MID | tapleaf `0xC0` with `OP_CAT`, `OP_TX`, `OP_CHECKSIGFROMSTACK`, `OP_TWEAKADD` | 1,355 vB | every transition; 4-byte arithmetic, so sums under 2^31 sat and cohort rewrites of at most 32 full positions |
-| MIN | `OP_CAT` and `OP_TWEAKADD` only | 1,473 vB | exit and `SPLIT`; the existence proof |
-| CCV | `OP_CHECKCONTRACTVERIFY` (BIP-443) and `OP_TX` | 908 vB | every MID transition; the cheapest exit |
+| MID | tapleaf `0xC0` with `OP_CAT`, `OP_TX`, `OP_CHECKSIGFROMSTACK`, `OP_TWEAKADD` | 1,356 vB | every transition; 4-byte arithmetic, so sums under 2^31 sat and cohort rewrites of at most 32 full positions |
+| MIN | `OP_CAT` and `OP_TWEAKADD` only | 1,480 vB | exit and `SPLIT`; the existence proof |
+| CCV | `OP_CHECKCONTRACTVERIFY` (BIP-443) and `OP_TX` | 909 vB | every MID transition; the cheapest exit |
 | CCV + MSU (hypothetical) | CCV's set plus `OP_MERKLESUMUPDATE`, an opcode that does not exist as a proposal | 541 vB | exit, joins, `UPDATE`, the sweep, the plain `REWRITE_h` and the pending-receive scripts; a measurement, never a tier |
 
 MIN is the interesting one. It has no introspection opcode, so the script
@@ -517,8 +517,8 @@ that have been proposed, and this is a yardstick for how close those get
 
 | Layer | Check |
 |---|---|
-| State-machine rules | Lean 4, about 4,500 lines, 72 theorems, no `sorry`, axiom-audited |
-| Compiled scripts | 7,353 simulator checks across the four tiers (1,610 FULL, 1,391 MID, 57 MIN, 4,295 CCV), each rule with targeted negatives, plus 220 for channel leaves |
+| State-machine rules | Lean 4, about 5,400 lines, 105 theorems, no `sorry`, axiom-audited |
+| Compiled scripts | 7,668 simulator checks across the four tiers (1,680 FULL, 1,459 MID, 70 MIN, 4,459 CCV), each rule with targeted negatives, plus 235 for channel leaves |
 | Python against Go | 145 byte-exact golden scripts and a shared BIP-341 sighash vector |
 | Go transactions | 427 Go-built witnesses replayed through the simulator |
 | Composable security | a UC argument in the full paper, with the Lean theorems as its lemmas |

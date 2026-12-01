@@ -44,9 +44,9 @@ EXIT_ROWS = [
     ("FULL dense D=16", 225.5, 525.25, 1020),
     ("FULL dense D=8", 143.5, 349.25, 762),
     ("FULL sparse D=32", 81.5, 1286.75, 1637),
-    ("MID dense D=16", 244.5, 841.75, 1355),
-    ("MIN dense D=16", 293.75, 910.0, 1473),
-    ("CCV tier 0xC2 D=16 (PR #6)", 209.5, 429.0, 908),
+    ("MID dense D=16", 244.5, 842.75, 1356),
+    ("MIN dense D=16", 293.75, 917.0, 1480),
+    ("CCV tier 0xC2 D=16 (PR #6)", 209.5, 430.5, 909),
     ("CCV + native OP_MERKLESUMUPDATE (PR #7, hypothetical)",
      56.25, 63.0, 388),
 ]
