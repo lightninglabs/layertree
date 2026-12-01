@@ -167,3 +167,36 @@ func TestNonceJournalFile(t *testing.T) {
 		t.Fatalf("contradictory journal = %v", err)
 	}
 }
+
+// TestNonceJournalLock checks that a journal file can be open only once. Two
+// writers would start at the same offset, so one record would overwrite the
+// other and its nonce would be free to sign again after a restart.
+func TestNonceJournalLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nonces")
+	j, err := OpenFileNonceJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := OpenFileNonceJournal(path); err == nil {
+		_ = second.Close()
+		t.Fatal("the journal was opened twice")
+	}
+	use := testUse(RoleSettle)
+	if err := j.Bind(use); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Closing releases the lock, and the refused open changed nothing.
+	j, err = OpenFileNonceJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	use.Session[31]++
+	if err := j.Bind(use); !errors.Is(err, ErrNonceReuse) {
+		t.Fatalf("binding after reopening = %v", err)
+	}
+}

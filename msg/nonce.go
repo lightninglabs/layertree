@@ -51,8 +51,9 @@ type NonceJournal interface {
 
 const nonceRecordLen = PubNonceLen + 32
 
-// FileNonceJournal is a NonceJournal in an append-only file. Only one process
-// may have the file open.
+// FileNonceJournal is a NonceJournal in an append-only file. It holds a lock
+// on the file while it is open, since a second writer would start at the same
+// offset and overwrite records.
 type FileNonceJournal struct {
 	mu    sync.Mutex
 	file  *os.File
@@ -70,6 +71,11 @@ func OpenFileNonceJournal(path string) (*FileNonceJournal, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
+	}
+	if err := lockFile(file); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("msg: nonce journal %s is in use or "+
+			"cannot be locked: %w", path, err)
 	}
 	j := &FileNonceJournal{
 		file: file, bound: make(map[[PubNonceLen]byte][32]byte),
