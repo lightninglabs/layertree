@@ -683,7 +683,10 @@ need a hypothesis the script does not check.
   raises the amount at the source under the same body. No script checks
   it. The operator establishes it for the writes it co-signs, by the floor
   rule of 9.5. The only other record that can raise it is a carve into a
-  slot the source has left, which spends the carver's own value. Merges
+  slot the source has left, which spends the carver's own value. When the
+  operator is the carver, 9.5 rules 1, 3 and 4 forbid that. The theorem
+  follows one position, so a copy of the source at another position is
+  outside it. Rules 3 and 4 forbid the operator to create one. Merges
   into the source are not a hypothesis: they are counted in the bound, and
   they move value only between leaves of one exit key.
 * **Fixed by the rule change: the merge target's exit key (7.5.4 rule

@@ -771,7 +771,8 @@ func buildUpdate(st *TreeState, pos uint64, newLeaf *tree.Leaf,
 // with. It commits to no transaction, so it is made off-chain, before any
 // CLAIM is built, and it binds the source leaf without its amount, so it
 // survives an amount-only REWRITE_h top-up of the source and is redeemed
-// against the leaf's amount at that time.
+// against the leaf's amount at that time. An owner that also signs merge
+// vouchers must use FloorLedger.SignCarveVoucher instead (spec 9.5).
 func SignVoucher(ownerKey *btcec.PrivateKey, treeID [32]byte, source,
 	claim *tree.Leaf) ([]byte, error) {
 
@@ -780,7 +781,9 @@ func SignVoucher(ownerKey *btcec.PrivateKey, treeID [32]byte, source,
 }
 
 // SignVoucherH is the voucher for a CLAIM^h (spec 7.5.1): a signature over
-// H_voucher_h(tree_id || body(source) || claim || payment_hash).
+// H_voucher_h(tree_id || body(source) || claim || payment_hash). An owner
+// that also signs merge vouchers must use FloorLedger.SignCarveVoucher
+// instead (spec 9.5).
 func SignVoucherH(ownerKey *btcec.PrivateKey, treeID [32]byte, source,
 	claim *tree.Leaf, paymentHash [32]byte) ([]byte, error) {
 
@@ -976,10 +979,6 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 		return nil, nil, err
 	}
 
-	if err := st.approveClaim(r, claim); err != nil {
-		return nil, nil, err
-	}
-
 	// Step 1: the source leaf.
 	mid := st.Tree.Clone()
 	newSrc := *src
@@ -1001,6 +1000,9 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 	next := mid.Clone()
 	next.Leaves[claimPos] = claim
 	if err := r.checkTotals(st.Tree, next); err != nil {
+		return nil, nil, err
+	}
+	if err := st.approveClaim(r, next, claim); err != nil {
 		return nil, nil, err
 	}
 

@@ -26,7 +26,9 @@ Decisions up to 0.15.2 are in `design/status.md`.
   reference set changed, so `taptree_full_d4` did not move.
 - **Go API.** `BuildMerge` takes a level of the source. `tree.VoucherMMsg` takes
   the source and the level. Merge vouchers are signed through
-  `FloorLedger.SignMergeVoucher`. `TreeState.Ledger` is a `*FloorLedger`,
+  `FloorLedger.SignMergeVoucher`, and an operator's carve vouchers through
+  `FloorLedger.SignCarveVoucher`. `FloorRecord` has a new `Carved` field,
+  which a `FloorStore` must save. `TreeState.Ledger` is a `*FloorLedger`,
   which the co-signed builders consult. `SigningRound.Send` takes a
   `NonceUse`. `JoinOffer.VerifyMember` takes the expected depth.
 
@@ -42,8 +44,24 @@ Decisions up to 0.15.2 are in `design/status.md`.
   operator must not raise, move or bring back a body
   it has signed a level for, and must not sign a level for a body it has
   raised (9.5, `FloorLedger`). `SPLIT` and the builders' other carves
-  check the claim leaf against the same record. A carve voucher signed
-  with `SignVoucher` is not checked.
+  check the claim leaf against the same record.
+- **A carve voucher could make a merge voucher pay twice.** If the operator
+  signed a carve voucher whose claim leaf had the source's body, redeeming
+  it put a second copy of the source in the tree. The merge voucher then
+  paid from that copy too, if the leaf beside it could be its target. In
+  the Go builders for FULL, MID and both CCV tiers, a voucher for 50,000
+  sat paid 100,000, whichever voucher was signed first. Only the operator
+  could lose by this. For each owner key and nonce, the operator can now
+  sign carve vouchers or merge vouchers, never both (9.5 rule 4), and a
+  new leaf it owns needs a pair of its own (rule 3). **Operators must sign
+  carve vouchers with the new `FloorLedger.SignCarveVoucher`.**
+  `SignVoucher` and `SignVoucherH` keep no record. If a carve voucher
+  created the source, change its nonce with a co-signed write before
+  signing merge vouchers over it. The builders also refuse a new leaf that
+  shares its pair with another leaf of the same tree, or with one that has
+  had a merge voucher. The rest of rule 3 is not enforced: other trees of
+  the lineage, unconfirmed writes and splits, and pairs whose leaf left
+  without a merge voucher.
 - **Writes of the source that have not settled.** A level computed from a
   decrease that has not confirmed can be redeemed at the old amount, and a
   payment released on the old body is lost if a pending write replaces it.

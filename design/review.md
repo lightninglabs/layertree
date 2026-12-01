@@ -926,6 +926,21 @@ status from `tee`. If the build stopped before the axiom audit, the log
 had no `sorryAx` and the step passed. Status: fixed. The step sets
 `pipefail`.
 
+### F53. A carve voucher could copy a merge voucher's source
+
+`FloorLedger` checked a carve when a builder made it, but not a carve
+voucher when it was signed. The holder can redeem one without the
+operator's ledger. If its claim leaf has the source's body, the same
+merge voucher can draw on both leaves. The ledger also refused only a
+carve that came after the merge voucher, so signing the carve voucher
+first got past both the ledger and 9.5. In the Go builders for FULL, MID
+and both CCV tiers, a voucher for 50,000 sat paid 100,000 in either
+order. Only the operator loses, and it must have signed for two leaves
+with one `(owner_key, nonce)`. Status: fixed in spec 0.17.0 (9.5 rules 3
+and 4, `SignCarveVoucher`). `TestCarveVoucherReplaysMerge` shows the
+double payment with `SignVoucher` and the refusals in both orders. The
+TLA+ models do not cover it, and rule 3 is enforced only in part (9.5).
+
 ## 3. Things deliberately left out
 
 * Aggregate per-node keys for cooperative subtree replacement (spec 13.5):

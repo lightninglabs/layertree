@@ -213,8 +213,10 @@ blocks redemption until one is.
 What a voucher pays depends on the source's amount, so the operator needs
 a rule of its own, the floor rule of 9.5: once it has signed a level for a
 body, it must not raise, move or bring back that body, and once it has
-signed a raise of a body, it must not sign a level for it. Every write
-the rule covers takes the operator's signature, and only the operator
+signed a raise of a body, it must not sign a level for it. It must also
+not give `P`'s owner key and nonce to another new leaf, or sign both a
+merge voucher over `P` and a carve voucher whose claim leaf has them.
+Everything the rules cover takes the operator's signature, and only the operator
 loses by breaking it. The rule has a cost, since the operator cannot add
 to `P` alone while a voucher is outstanding. It funds `P` for the whole
 window before the first voucher. When a payment does not fit, it can

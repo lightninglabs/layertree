@@ -411,6 +411,7 @@ func TestFloorLedgerCarve(t *testing.T) {
 			a.st.Ledger, _ = testLedger(t)
 			claim := *a.p
 			claim.Amount = 10_000
+			claim.Nonce += 50
 			claim.EvictorKey = a.l.EvictorKey
 			claim.EvictAfter = a.l.EvictAfter
 			a.must(carve(a, &claim))
@@ -424,6 +425,223 @@ func TestFloorLedgerCarve(t *testing.T) {
 			}
 			claim.Nonce++
 			a.must(carve(a, &claim))
+		})
+	}
+}
+
+// carveReplay is P with its voucher, x, another of the operator's leaves,
+// and l2, another of the recipient's, whose sibling slot 8 is empty.
+func carveReplay(t *testing.T, opts Options) (a *replay, x, l2 *tree.Leaf) {
+	a = newReplay(t, opts)
+	source, target := *a.p, *a.l
+	source.Amount, source.Nonce = 300_000, source.Nonce+1
+	target.Nonce++
+	a.st.Tree.Leaves[6], a.st.Tree.Leaves[9] = &source, &target
+	return a, &source, &target
+}
+
+// TestCarveVoucherReplaysMerge puts a second leaf with P's body beside
+// another of the recipient's leaves, through a carve voucher the operator
+// signed itself. With SignVoucher, which keeps no record, the merge voucher
+// then pays twice, and it makes no difference which was signed first. The
+// ledger must refuse to sign the second of the two.
+func TestCarveVoucherReplaysMerge(t *testing.T) {
+	signer := sk("operator-owner")
+	hash := [32]byte{1}
+	for tier, opts := range mergeOptions(sk("operator")) {
+		t.Run(tier.String()+"/without the record", func(t *testing.T) {
+			a, x, l2 := carveReplay(t, opts)
+			carve, err := SignVoucher(signer, a.treeID(), x, a.p)
+			a.must(err)
+
+			// The redeemer does not have the operator's ledger.
+			a.must(a.redeem())
+			s, next, err := BuildClaim(a.st, 6, 8, a.p, carve,
+				&TxOpts{Inputs: a.fee(600)})
+			a.must(a.confirm(s, next, err))
+			s, next, err = BuildMerge(a.st, 8, 9, replayFloor, a.vsig,
+				nil, &TxOpts{Inputs: a.fee(600)})
+			a.must(a.confirm(s, next, err))
+			second := a.st.Tree.Leaves[9].Amount - l2.Amount
+			if a.drawn != 50_000 || second != 50_000 {
+				t.Fatalf("drew %d and %d", a.drawn, second)
+			}
+		})
+
+		for _, ph := range []*[32]byte{nil, &hash} {
+			name := tier.String() + "/plain"
+			if ph != nil {
+				name = tier.String() + "/hash-locked"
+			}
+			t.Run(name, func(t *testing.T) {
+				a, x, _ := carveReplay(t, opts)
+				merge := func(l *FloorLedger) error {
+					_, err := l.SignMergeVoucher(signer, a.treeID(),
+						a.p, replayFloor, ph)
+					return err
+				}
+
+				// A leaf at another seq can be carved up to P's, so
+				// it is refused too, and both survive a restart.
+				for _, seq := range []uint32{a.p.Seq, a.p.Seq + 1} {
+					claim := withAmountSeq(a.p, 100_000, seq)
+					carve := func(l *FloorLedger) error {
+						_, err := l.SignCarveVoucher(signer,
+							a.treeID(), x, claim, ph)
+						return err
+					}
+
+					ledger, store := testLedger(t)
+					a.must(merge(ledger))
+					ledger, err := NewFloorLedger(store)
+					a.must(err)
+					if err := carve(ledger); !errors.Is(err, ErrLeafReused) {
+						t.Fatalf("carve after merge = %v", err)
+					}
+
+					ledger, store = testLedger(t)
+					a.must(carve(ledger))
+					ledger, err = NewFloorLedger(store)
+					a.must(err)
+					if err := merge(ledger); !errors.Is(err, ErrCarveSigned) {
+						t.Fatalf("merge after carve = %v", err)
+					}
+
+					// A refusal records nothing, so the claim can
+					// still be signed for when its source changes
+					// (9.6), and P can be given a new nonce.
+					x.Seq++
+					a.must(carve(ledger))
+					a.p.Nonce += 7
+					a.must(merge(ledger))
+					a.p.Nonce -= 7
+				}
+			})
+		}
+	}
+}
+
+// TestCarveVoucherSignature checks that the ledger signs what SignVoucher
+// and SignVoucherH sign, and only once its record is written.
+func TestCarveVoucherSignature(t *testing.T) {
+	key, id, hash := sk("operator-owner"), suiteTreeID(), [32]byte{1}
+	src := &tree.Leaf{Amount: 2_000, OwnerKey: xonly(key), Nonce: 1}
+	claim := &tree.Leaf{Amount: 1_000, OwnerKey: xonly(key), Nonce: 2}
+
+	ledger, store := testLedger(t)
+	store.fail = errors.New("disk full")
+	for _, ph := range []*[32]byte{nil, &hash} {
+		sig, err := ledger.SignCarveVoucher(key, id, src, claim, ph)
+		if !errors.Is(err, store.fail) || sig != nil {
+			t.Fatalf("signed without a record: %v", err)
+		}
+	}
+	store.fail = nil
+
+	sig, err := ledger.SignCarveVoucher(key, id, src, claim, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := tree.VoucherMsg(id, src, claim)
+	if err := VerifySchnorr(src.OwnerKey, msg[:], sig); err != nil {
+		t.Fatal(err)
+	}
+	sig, err = ledger.SignCarveVoucher(key, id, src, claim, &hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg = tree.VoucherHMsg(id, src, claim, hash)
+	if err := VerifySchnorr(src.OwnerKey, msg[:], sig); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another lineage's leaf is another leaf.
+	id[0]++
+	if _, err := ledger.SignMergeVoucher(key, id, claim, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCarveVoucherRace signs both kinds of voucher at once. Only one kind
+// may ever be signed.
+func TestCarveVoucherRace(t *testing.T) {
+	key, id := sk("operator-owner"), suiteTreeID()
+	src := &tree.Leaf{Amount: 2_000, OwnerKey: xonly(key), Nonce: 1}
+	for nonce := uint32(2); nonce < 34; nonce++ {
+		ledger, _ := testLedger(t)
+		p := &tree.Leaf{Amount: 1_000, OwnerKey: xonly(key), Nonce: nonce}
+		carved := make(chan error)
+		go func() {
+			_, err := ledger.SignCarveVoucher(key, id, src, p, nil)
+			carved <- err
+		}()
+		_, err := ledger.SignMergeVoucher(key, id, p, 1, nil)
+		if carveErr := <-carved; (err == nil) == (carveErr == nil) {
+			t.Fatalf("merge = %v, carve = %v", err, carveErr)
+		}
+	}
+}
+
+// TestFloorLedgerNewLeaf checks that a new leaf needs its own owner key and
+// nonce: no other leaf has them now, and no leaf with a voucher has had them.
+// A leaf that is already in the tree may keep its own.
+func TestFloorLedgerNewLeaf(t *testing.T) {
+	signer := sk("operator-owner")
+	for tier, opts := range mergeOptions(sk("operator")) {
+		t.Run(tier.String(), func(t *testing.T) {
+			a, _, _ := carveReplay(t, opts)
+			fees := func() *TxOpts {
+				return &TxOpts{Inputs: a.fee(500_000)}
+			}
+			routes := map[string]func(leaf *tree.Leaf) error{
+				"JOIN": func(leaf *tree.Leaf) error {
+					_, _, err := BuildJoin(a.st, 0, 8,
+						map[uint64]*tree.Leaf{0: leaf}, fees())
+					return err
+				},
+				"SPLIT": func(leaf *tree.Leaf) error {
+					_, _, err := BuildSplit(a.st, 6, 8, leaf, fees())
+					return err
+				},
+				"UPDATE": func(leaf *tree.Leaf) error {
+					_, _, err := BuildUpdate(a.st, 6, leaf, fees())
+					return err
+				},
+			}
+			for name, route := range routes {
+				a.st.Ledger, _ = testLedger(t)
+				a.st.Tree.Leaves[2] = a.p
+				again := withAmountSeq(a.p, 100_000, a.p.Seq+1)
+
+				// P is still there, and no voucher has been signed.
+				if err := route(again); !errors.Is(err, ErrLeafReused) {
+					t.Fatalf("%s beside P = %v", name, err)
+				}
+
+				// P has gone, and there is no voucher either.
+				delete(a.st.Tree.Leaves, 2)
+				if err := route(again); err != nil {
+					t.Fatalf("%s with no voucher = %v", name, err)
+				}
+
+				// P has gone, but a voucher over it has been signed.
+				_, err := a.st.Ledger.SignMergeVoucher(signer,
+					a.treeID(), a.p, replayFloor, nil)
+				a.must(err)
+				if err := route(again); !errors.Is(err, ErrLeafReused) {
+					t.Fatalf("%s after a voucher = %v", name, err)
+				}
+				again.Nonce += 7
+				if err := route(again); err != nil {
+					t.Fatalf("%s with a new nonce = %v", name, err)
+				}
+			}
+
+			// A change to P itself keeps its nonce.
+			a.st.Tree.Leaves[2] = a.p
+			_, _, err := BuildUpdate(a.st, 2,
+				withAmountSeq(a.p, 250_000, a.p.Seq+1), fees())
+			a.must(err)
 		})
 	}
 }

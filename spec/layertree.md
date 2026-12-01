@@ -3097,6 +3097,25 @@ pair of a `tree_id` and a leaf body:
    body, the operator MUST NOT sign a merge voucher over that body. The
    write may still confirm, and the voucher would pay out the increase.
 
+Two more rules keep a second leaf from taking the source's body. They
+apply to each `(owner_key, nonce)` in the lineage, because a carve raises
+its source's `seq` and can turn one body into another:
+
+3. the operator MUST give each new leaf it owns an `(owner_key, nonce)`
+   that no leaf of the lineage has had before and that no unredeemed
+   carve voucher gives its claim leaf. A leaf that changes, or is
+   replaced in its slot in one transition, MAY keep the pair. Signing the
+   same new leaf again is not a second leaf if the two transactions
+   conflict, or if a carve voucher is rebuilt under 9.6;
+4. the operator MUST NOT sign both a merge voucher over a leaf and a carve
+   voucher whose claim leaf has the same `(owner_key, nonce)`, in either
+   order. A carve voucher can be redeemed against any later state that
+   holds its source, so the operator cannot know that it is spent without
+   watching the chain. If a carve voucher created the source, the operator
+   MUST change its `nonce` by a co-signed write, under the quiet period
+   below, before it signs a merge voucher over it. A source created by a
+   co-signed write or a `SPLIT` needs no such change.
+
 To add value, the operator writes a new body, for example the same leaf
 with a higher `seq`. That needs the owner's signature (and, under
 `UPDATE^x` and `REWRITE_h^x`, the exit key's) and voids every voucher over
@@ -3128,16 +3147,20 @@ record can enforce it without the chain.
 
 The operator MUST make each record durable before it releases the
 signature, and MUST NOT remove one, including on a reorganisation. The
-two numbered rules do not depend on what has confirmed, so the record
-needs no view of the chain. They protect the operator, and it signs
-everything they cover, so only the operator loses by breaking one.
-`FloorLedger` in `txn/floors.go` implements these two rules for the
-writes and carves the builders make. It does not check a carve voucher
-signed with `SignVoucher`, and it does not keep the quiet period, which
-each party keeps for itself. Its
-`SignMergeVoucher` records a level before it signs, and the builders
-apply the rules when `TreeState.Ledger` is set, which an operator of such
-a tree MUST do.
+records for rules 1, 2 and 4 do not depend on what has confirmed, so they
+need no view of the chain. The four rules protect the operator, and it
+signs everything they cover, so only the operator loses by breaking one.
+`FloorLedger` in `txn/floors.go` implements rules 1, 2 and 4. An operator
+of such a tree MUST sign its merge vouchers with `SignMergeVoucher` and
+its carve vouchers with `SignCarveVoucher`, which record what they sign
+first, and MUST set `TreeState.Ledger`, so that the builders check the
+record. `SignVoucher` and `SignVoucherH` keep no record and are for other
+owners. The ledger enforces rule 3 in part: it refuses a new leaf whose
+pair has had a merge voucher, or is held by another leaf of the same new
+state. It does not see other trees of the lineage, writes or splits that
+have not confirmed, or a pair whose leaf left without a merge voucher. The
+operator keeps the rest of rule 3 itself, and each party keeps the quiet
+period itself.
 
 ### 9.6 Vouchers
 
