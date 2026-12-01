@@ -1,0 +1,5 @@
+<Project>
+  <ProjectName>LayerTree</ProjectName>
+  <InputFiles><PFile>./src/</PFile></InputFiles>
+  <OutputDir>./PGenerated/</OutputDir>
+</Project>
