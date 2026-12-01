@@ -192,34 +192,40 @@ policy and advises asking the operator for a cooperative exit first.
 \begin{algorithm}
 \caption{Follow \textendash\ member or tower, on each spend of the tree output}\label{alg:follow}
 \pseudocode[linenumbering,codesize=\scriptsize]{%
-\kw{input:}\ (\ell, \pi, r, o),\ \text{and a transaction } \mathsf{tx}' \text{ that spends } o \text{ at input 0} \\
-\text{read from } \mathsf{tx}'\text{'s witness: changed positions, paths used, old and new nodes} \\
-r' \gets \text{the root committed by } \vout_0 \text{ of } \mathsf{tx}' \text{ (} \Emp_D \text{ if the tree is gone)} \\
-\kw{if}\ \text{the position of } \ell \text{ changed:}\ \ell \gets \text{the new leaf the witness shows (or none)} \\
-\kw{else}\ \text{replace the one entry of } \pi \text{ where the two paths diverge} \\
-\pcind \text{by the node the witness computes at that height} \\
-\kw{if}\ \ell \ne \text{none and } \fold(\nd{\ell}, \pi) \ne r'\text{:} \\
-\pcind \text{ask the operator for the path and } \kw{check}\ \text{it against } r' \\
-(r, o) \gets (r', (\mathsf{txid}(\mathsf{tx}'), 0))
+\kw{input:}\ (\ell, \pi, r, o, D, m, \mathsf{opts}),\ \text{and a transaction } \mathsf{tx}' \text{ that spends } o \text{ at input 0} \\
+\kw{if}\ \mathsf{tx}' \text{ is } \tr{DETACH}_h \text{ over the aligned cohort containing } \ell\text{:} \\
+\pcind \pi \gets \text{lower } h \text{ entries of } \pi;\ m_h \gets \mathsf{compile}(\mathsf{opts}, h) \\
+\pcind (D, m, r, o) \gets (h, m_h, R_h,\ (\mathsf{txid}(\mathsf{tx}'), 1));\ \kw{return} \\
+\text{decode } \mathsf{tx}'\text{'s witness into sequential steps (or a height-}h\text{ subtree update) and } r' \text{ at } \vout_0 \\
+\kw{for}\ \text{each step in execution order:} \\
+\pcind \kw{if}\ \text{the step covers } \ell\text{'s position: update } \ell \text{ (and } \pi[0..h{-}1] \text{ if } \tr{REWRITE}_h\text{) from the witness} \\
+\pcind \kw{else}\ \text{replace the entry of } \pi \text{ at the divergence height by the step's new ancestor node} \\
+\kw{assert}\ \ell = \text{none or } \fold(\nd{\ell}, \pi) = r' \\
+(r, o) \gets (r',\ (\mathsf{txid}(\mathsf{tx}'), 0))
 }
 \end{algorithm}%
-Line~2 uses the fact that every transition publishes the sibling paths
-it used and its old and new nodes (spec~9.7). Line~5 is the whole of path
-maintenance: of the siblings along a member's path, only the ancestor of
-the changed position at the level where the two paths diverge can change,
-and the witness computes its new value (Lemma~\ref{lem:path}, the Lean
-\lean{path\_maintenance}). Line~4 is the case where the leaf itself
-changes, which the member's own signature accounts for except where only
-the amount moves: a top-up, a merge (spec~7.5.4) or a reclaim-form
-transfer (7.9 rule~8), so a tower that holds an exit authorisation must
-track the leaf's bytes (spec~7.9 rule~3, 9.7). Line~7 is the fall-back
-the spec allows to a participant that has fallen behind: it can always
-catch up from the chain, or obtain the current path from the operator and
-verify it against the confirmed root. A light client cannot find the
-spends by scriptPubKey, since $\TreeSpk(r, m)$ changes with every
-transition; it follows the outpoint chain (design/towers.md). The spec
-does not say how often a member must run the algorithm, only that it
-MUST process every spend (spec~9.7).
+Lines 2 to 4 handle a cohort detach (\tr{DETACH}$_h$, spec~7.10, 9.7): when
+the detached subtree contains $\ell$, the cohort becomes an independent
+tree of depth $h$ at $\vout_1$ of $\mathsf{tx}'$ under taptree root
+$m_h = \mathsf{compile}(\mathsf{opts}, h)$, so a member or watchtower
+retains the creation option set $\mathsf{opts}$ (or precomputed
+$(h, m_h)$ scripts and control blocks) alongside $(\ell, \pi, r, o)$
+(spec~9.2, C.9.3), truncates $\pi$ to its lower $h$ levels, and follows
+$(\mathsf{txid}(\mathsf{tx}'), 1)$ thereafter; a detach of another cohort
+leaves $\ell$ in $\vout_0$ and acts as a single step replacing that
+subtree with $\Emp_h$. Lines 5 to 8 apply path maintenance across every
+remaining transition purely from the witness: a multi-step spend
+($\tr{CLAIM}$, $\tr{SPLIT}$, $\tr{EXIT}_K$, $\tr{JOINK}_K$) is folded one
+step at a time in execution order, updating at each step the single entry
+of $\pi$ where the two paths diverge (Lemma~\ref{lem:path}, the Lean
+\lean{path\_maintenance}), while an intra-cohort $\tr{REWRITE}_h$
+recomputes the post-rewrite subtree from the witness's $2^h$ expanded new
+elements to read both $\ell$'s new leaf (including unsigned amount-only
+changes under 7.9 rule~3, $\tr{CLAIM}^{m}$ of 7.5.4, or 7.9 rule~8) and
+its lower $h$ path entries directly. Line~9 therefore holds from chain data
+alone without querying an uncooperative operator; an offline participant
+that skipped blocks replays the outpoint chain or verifies a fresh path from
+the operator against $r'$ (spec~9.7).
 }
 
 % ------------------------------------------------------------------
