@@ -35,8 +35,10 @@ jobs:
       # Every transition the Go builders produce, in every tier, runs
       # through the Python simulator: the dump holds each signed witness
       # and the replay fails on any script failure or sighash mismatch.
-      - run: LAYERTREE_TXN_DUMP=txn-dump.json go test ./txn -run TestTransitionsEndToEnd
-      - run: python3 tools/replay_txn_dump.py txn-dump.json
+      # go test runs in ./txn, so the path has to be absolute, and a cached
+      # pass would not write the file.
+      - run: LAYERTREE_TXN_DUMP="$RUNNER_TEMP/txn-dump.json" go test -count=1 ./txn -run TestTransitionsEndToEnd
+      - run: python3 tools/replay_txn_dump.py "$RUNNER_TEMP/txn-dump.json"
   lean:
     runs-on: ubuntu-latest
     steps:

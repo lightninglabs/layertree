@@ -105,7 +105,9 @@ Decisions up to 0.15.2 are in `design/status.md`.
   `OP_NOT` and `OP_0NOTEQUAL` in the simulator now read a `0xC0` operand as a
   number, as btcd does ([#36](https://github.com/lightninglabs/layertree/issues/36)).
 - **CI:** the Lean step used to pass when `lake build` failed. It now stops
-  there. The new suites, the obligations check, TLC and P run too.
+  there. The step that replays the Go-built witnesses could not find its
+  input, so it failed every time without checking anything. It now gets an
+  absolute path. The new suites, the obligations check, TLC and P run too.
 
 ### Known limits
 
