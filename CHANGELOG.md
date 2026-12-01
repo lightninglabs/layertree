@@ -79,15 +79,18 @@ Decisions up to 0.15.2 are in `design/status.md`.
   9.5 now requires a quiet period, and `QuietPeriod` checks it. During
   one, the operator's `SignPaymentVoucher` and the recipient's
   `ReleasePreimage` refuse. Both also refuse if the source is not in the
-  latest final state, or the chain or the store cannot answer. A write
-  that the operator builds and never signs also starts a quiet period,
-  until the output it would spend has settled. The quiet period also
+  latest final state, or the view of the chain cannot answer. If a write
+  cannot be recorded, it is not built or signed. A write that the operator
+  builds and never signs also starts a quiet period, until the output it
+  would spend has settled. The quiet period also
   covers the write that creates
   the source, and the recipient now checks a final state instead of a
   confirmed one. Both parties have to use these functions with a correct
   view of the chain. The code cannot tell whether a replacement voucher
   covers only released payments. It does not check that a write is signed
-  only over a final state. 9.5 has the full list.
+  only over a final state, or that a level is 0 or at least `DUST_MIN`.
+  After a crash, a recipient must check a payment again unless it knows
+  the preimage was sent. 9.5 has the full list.
 - **Two versions of one write of the source.** If the operator signed two
   writes that gave the same new body different amounts, a replacement
   voucher computed from the lower one overpaid when the higher one

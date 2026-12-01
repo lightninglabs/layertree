@@ -42,13 +42,19 @@ type Finality interface {
 	// Settled reports whether nothing that spends op can confirm or be
 	// undone any more. Either a final transaction spends op, or one
 	// conflicts with the transaction that created op or an ancestor of
-	// it. Failing to find op is not enough, since it could come back.
+	// it. Failing to find op is not enough, since it could come back. To
+	// tell that a branch that never confirmed is dead, keep the
+	// transactions that led to op. Until Settled can tell, payments from
+	// the leaf are refused.
 	Settled(op wire.OutPoint) (bool, error)
 }
 
 // WriteStore keeps the tree outputs that signed writes of a leaf may spend,
 // by the leaf's owner key and nonce. When Put returns nil, outs has replaced
-// what was stored for key and must survive a crash.
+// what was stored for key and must survive a crash. An operator's store has
+// an entry for every leaf its builders record, and one Put is made for each.
+// Settled outputs are dropped only when the same key is recorded again, so
+// the store grows with the number of leaves.
 type WriteStore interface {
 	Load() (map[FloorKey][]wire.OutPoint, error)
 	Put(key FloorKey, outs []wire.OutPoint) error
@@ -201,8 +207,12 @@ func (q *QuietPeriod) pay(src Source, act func() error) error {
 // redeemed with this preimage. release must first record the payment
 // durably as released, for later replacement vouchers to cover. The caller
 // makes the other checks of spec 9.6.3 rule 2 first: the settled level, the
-// deadlines, the leaves of the pair, and one release at a time. A preimage
-// that has already been released can be sent again without this check.
+// deadlines, the leaves of the pair, one release at a time, and that floor is
+// 0 or at least DUST_MIN, since no other level can be redeemed. A preimage
+// that is known to have been sent can be sent again without this. One that
+// was recorded as released but may not have been sent, for example after a
+// crash, needs all of these checks again. The record still counts as a
+// release for replacement vouchers.
 func (q *QuietPeriod) ReleasePreimage(src Source, floor uint64,
 	voucherSig []byte, preimage [32]byte, release func() error) error {
 

@@ -3215,10 +3215,17 @@ rest of rule 3 itself.
 `QuietPeriod` in `txn/quiet.go` checks the quiet period for both parties.
 Each has its own, with its own store and its own view of what is final,
 and one MUST serve everything that signs writes or makes payments for that
-party. The operator's ledger cannot be created without one. The builders
-record every leaf a co-signed write changes when they build it, so a write
-that is built and never signed also starts a quiet period, which lasts
-until the output it would spend has settled. `SignPaymentVoucher` refuses
+party. The operator's ledger cannot be created without one. In a tree
+that has merges, with `TreeState.Ledger` set, the operator's `JOIN`,
+`UPDATE` and `REWRITE_h` builders record every leaf they change, except
+the pair of a 7.9 rule 8 transfer. This includes writes that only the
+operator signs, such as a top-up or a roll. They record a write when they
+build it, so one that is never signed also starts a quiet period. It lasts
+until the output the write would spend has settled. If nothing else spends
+that output, the operator can end it by spending the output itself and
+waiting until that spend is final. If the output was on a branch that
+never confirmed, the operator's view of the chain needs the transactions
+that led to it to tell that the branch is dead. `SignPaymentVoucher` refuses
 during one. A recipient MUST sign each transaction that changes its source
 inside `SignWrite`, and MUST release preimages with `ReleasePreimage`,
 which also checks that the voucher is over the source in that state and
@@ -3230,11 +3237,16 @@ view of the chain, and checks the source's path to the tree output and
 that the tree carries `tree_id`. It uses `SignReplacementVoucher` only for
 released payments. A recipient records each payment as released before
 it sends the preimage, checks that replacement vouchers cover all of them
-before it signs a write, and makes the other checks of 9.6.3 rule 2.
+before it signs a write, and makes the other checks of 9.6.3 rule 2,
+including that `Y` is 0 or at least `DUST_MIN`. If a payment was recorded
+as released but its preimage may not have been sent, for example after a
+crash, the recipient makes every check again before it sends it. The
+payment still counts as released for replacement vouchers.
 Nothing stops a party from signing or releasing without these functions.
 They do not check that a write is signed only over a final state of its
-source, so each party checks that itself. Exits, evictions, reclaims and
-carves are not recorded unless a recipient signs them inside `SignWrite`.
+source, so each party checks that itself. Other transactions, such as
+exits, evictions, `RECLAIM_1` and carves, are not recorded unless a
+recipient signs them inside `SignWrite`.
 
 ### 9.6 Vouchers
 
