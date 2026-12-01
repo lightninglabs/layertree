@@ -19,7 +19,7 @@ runs only in the simulator, behind a flag, in no tier and in no golden
 script.
 
 \tr{EXIT}$_1$ then has 252 bytes of script at every depth (2{,}101 in FULL
-and 1{,}716 in CCV at $D = 16$) and one 40-byte witness sibling per
+and 1{,}722 in CCV at $D = 16$) and one 40-byte witness sibling per
 occupied level. Empty levels cost nothing, so a hashed-position tree (Appendix~
 ef{app:sparse}) costs about the same as a dense one. For $2^k$
 members in a key-addressed depth-64 tree the exit is about $381 + 10k\vB$
@@ -28,8 +28,8 @@ members in a key-addressed depth-64 tree the exit is about $381 + 10k\vB$
 $10\vB$ per doubling and no fixed depth. The $388\vB$ of
 Figure~\ref{fig:cmp-anatomy} and the $520\vB$ of a full depth-16 tree are the
 simulator's smaller model; 541 is the key-addressed one. The
-\tr{CLAIM}$^{hm}$ redemption of a pending leaf is $626\vB$ at $2^{16}$
-members against $1{,}136\vB$ in FULL. This and the settlement figure below assume a proof that can start above height 0 (a start-height field), or a dense tree of depth exactly $k$: the opcode's empty chain starts at $\Emp_0$, so without either a height-$h$ proof carries every empty level, about $480\vB$ more per merge or rewrite at $2^{16}$ members.
+\tr{CLAIM}$^{hm}$ redemption of a pending leaf is $623\vB$ at $2^{16}$
+members against $1{,}132\vB$ in FULL. This and the settlement figure below assume a proof that can start above height 0 (a start-height field), or a dense tree of depth exactly $k$: the opcode's empty chain starts at $\Emp_0$, so without either a height-$h$ proof carries every empty level, about $480\vB$ more per merge or rewrite at $2^{16}$ members.
 
 It does little for batches. A rewrite is dominated by a per-position step of about 376 bytes of script at $h = 6$, which the opcode
 does not touch: settling pending receives costs $547\vB$ a pair at 64

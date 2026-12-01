@@ -18,8 +18,8 @@ Numerics & any length & 4-byte, $< 2^{31}$ & 4-byte, $< 2^{31}$ & as FULL or MID
 Owner payout & $\le$ amount & exact & exact & exact \\
 Predicates & all & all & \tr{EXIT}$_1$, \tr{SPLIT} & all \\
 Vouchers / channels / shape & yes / yes / free & yes / yes / free & no / no / fixed & option / yes / free \\
-\tr{EXIT}$_1$ script / witness (B) & 2{,}101 / 902 & 3{,}367 / 978 & 3{,}640 / 1{,}175 & 1{,}716 / 838 \\
-\tr{EXIT}$_1$ (vB), model / serialised & 1{,}020 / 1{,}030 & 1{,}355 / 1{,}398 & 1{,}473 / 1{,}518 & 908 / 918 \\
+\tr{EXIT}$_1$ script / witness (B) & 2{,}101 / 902 & 3{,}371 / 978 & 3{,}668 / 1{,}175 & 1{,}722 / 838 \\
+\tr{EXIT}$_1$ (vB), model / serialised & 1{,}020 / 1{,}030 & 1{,}356 / 1{,}399 & 1{,}480 / 1{,}525 & 909 / 919 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -55,9 +55,9 @@ until $e$ ends in $\mathtt{00}$ (256 trials on average, repeated on every
 fee bump; Appendix~\ref{app:scripts}). What is new is the use: the
 field-by-field enforcement and the signature as a tier's only
 introspection. \tr{EXIT}$_1$ costs
-$3{,}640$ bytes of script at $D = 16$ (73\% more than FULL) and
-$1{,}473\vB$ (44\% more on the model, 47\% serialised); vouchers and channel leaves need a signature
-over stack data and are out of reach, \tr{SPLIT} is not ($6{,}651$
+$3{,}668$ bytes of script at $D = 16$ (75\% more than FULL) and
+$1{,}480\vB$ (45\% more on the model, 48\% serialised); vouchers and channel leaves need a signature
+over stack data and are out of reach, \tr{SPLIT} is not ($6{,}683$
 bytes). Whether a 64-leaf sweep (16 kB in FULL) fits MIN is open.
 
 \paragraph{CCV: binding by opcode.}\label{sec:ccv}
@@ -78,7 +78,7 @@ the values it has verified and checks it with a signature under the
 generator $G$ (Poelstra's construction~\cite{catschnorr}), which passes
 only if the message equals the real transaction's (assumption [MIN]);
 vouchers and channels, which need a signature over stack data, are out
-of its reach, but \tr{SPLIT} is not ($6{,}651$ bytes of script). CCV
+of its reach, but \tr{SPLIT} is not ($6{,}683$ bytes of script). CCV
 replaces every taproot-key recomputation with an
 \op{CHECKCONTRACTVERIFY} call and is the smallest tier.
 \fi

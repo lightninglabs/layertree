@@ -17,12 +17,12 @@
 \addlegendentry{FULL, measured}
 \addplot[thick, dashed] coordinates {(8,1311) (12,1911) (16,2511) (20,3111)};
 \addlegendentry{tx tree, model}
-\addplot[only marks, mark=triangle*, mark size=2.2pt] coordinates {(16,1355)};
-\node[font=\scriptsize, anchor=west] at (axis cs:16.4,1355) {MID 1{,}355};
-\addplot[only marks, mark=diamond*, mark size=2.4pt] coordinates {(16,1473)};
-\node[font=\scriptsize, anchor=east] at (axis cs:15.7,1473) {MIN 1{,}473};
-\addplot[only marks, mark=square*, mark size=1.8pt] coordinates {(16,908)};
-\node[font=\scriptsize, anchor=north west] at (axis cs:16.3,880) {CCV 908};
+\addplot[only marks, mark=triangle*, mark size=2.2pt] coordinates {(16,1356)};
+\node[font=\scriptsize, anchor=west] at (axis cs:16.4,1356) {MID 1{,}356};
+\addplot[only marks, mark=diamond*, mark size=2.4pt] coordinates {(16,1480)};
+\node[font=\scriptsize, anchor=east] at (axis cs:15.7,1480) {MIN 1{,}480};
+\addplot[only marks, mark=square*, mark size=1.8pt] coordinates {(16,909)};
+\node[font=\scriptsize, anchor=north west] at (axis cs:16.3,880) {CCV 909};
 \end{axis}
 \end{tikzpicture}
 \caption{Exit cost against depth: LayerTree measured, radix-2 transaction tree modelled.}
@@ -37,9 +37,9 @@ varops, computes the real BIP-341 signature message and enforces
 \texttt{MINIMALDATA}; it models consensus limits, not standardness.
 Every compiled predicate runs against a reference tree with positive and
 negative cases per rule (forged leaf, stale root, attacker-chosen $m$,
-unconserved amount, early eviction, voucher replay, and others): 1{,}610
-FULL, 1{,}391 MID, 57 MIN and 4{,}295 CCV checks, failing if a script uses an
-opcode outside its tier, plus 220 for channel leaves and 133 for the
+unconserved amount, early eviction, voucher replay, and others): 1{,}680
+FULL, 1{,}459 MID, 70 MIN and 4{,}459 CCV checks, failing if a script uses an
+opcode outside its tier, plus 235 for channel leaves and 244 for the
 hypothetical opcode of \S\ref{sec:discussion}. A Go implementation on
 \texttt{btcd} and \texttt{lnd} generates the same scripts, byte-exact
 against 145 golden scripts, and builds, signs and verifies every
@@ -107,12 +107,12 @@ confirmations and the larger opcode set\iffullversion\else{}
 \addlegendentry{LayerTree, FULL,\\dense, measured}
 \addplot[thick, dashed] coordinates {(8,1311) (12,1911) (16,2511) (20,3111)};
 \addlegendentry{radix-2 transaction\\tree, model}
-\addplot[only marks, mark=triangle*, mark size=2.2pt] coordinates {(16,1355)};
-\node[font=\scriptsize, anchor=west] at (axis cs:16.4,1355) {MID 1{,}355};
-\addplot[only marks, mark=diamond*, mark size=2.4pt] coordinates {(16,1473)};
-\node[font=\scriptsize, anchor=east] at (axis cs:15.7,1473) {MIN 1{,}473};
-\addplot[only marks, mark=square*, mark size=1.8pt] coordinates {(16,908)};
-\node[font=\scriptsize, anchor=north west] at (axis cs:16.3,880) {CCV 908};
+\addplot[only marks, mark=triangle*, mark size=2.2pt] coordinates {(16,1356)};
+\node[font=\scriptsize, anchor=west] at (axis cs:16.4,1356) {MID 1{,}356};
+\addplot[only marks, mark=diamond*, mark size=2.4pt] coordinates {(16,1480)};
+\node[font=\scriptsize, anchor=east] at (axis cs:15.7,1480) {MIN 1{,}480};
+\addplot[only marks, mark=square*, mark size=1.8pt] coordinates {(16,909)};
+\node[font=\scriptsize, anchor=north west] at (axis cs:16.3,880) {CCV 909};
 \end{axis}
 \end{tikzpicture}
 \caption{Unilateral exit cost against tree depth: measured for LayerTree (FULL, and the other tiers at $D=16$), modelled for an unamortised radix-2 transaction tree.}
@@ -134,7 +134,7 @@ BIP-440 varops. It replaces the unrolled fold and the sum arithmetic along the p
 it; it runs only in the simulator, behind a flag, in no tier and in no golden script.
 
 \tr{EXIT}$_1$ then has 252 bytes of script at every depth (2{,}101 in
-FULL and 1{,}716 in CCV at $D = 16$), and one 40-byte witness sibling per
+FULL and 1{,}722 in CCV at $D = 16$), and one 40-byte witness sibling per
 occupied level. Empty levels cost nothing, so a hashed-position tree (Appendix~
 ef{app:sparse}) costs about the same as a dense one. For
 $2^k$ members in a key-addressed depth-64 tree the exit is about
@@ -146,7 +146,7 @@ $388\vB$ of Figure~\ref{fig:anatomy} and the $520\vB$ of a full depth-16
 tree are the simulator's smaller model; 541 is the key-addressed one.
 \fi
 The \tr{CLAIM}$^{hm}$ redemption of a pending leaf (\S\ref{sec:pending}) is
-$626\vB$ at $2^{16}$ members against $1{,}136\vB$ in FULL. This and the settlement figure below assume a proof that can start above height 0 (a start-height field), or a dense tree of depth exactly $k$: the opcode's empty chain starts at $\Emp_0$, so without either a height-$h$ proof carries every empty level, about $480\vB$ more per merge or rewrite at $2^{16}$ members.
+$623\vB$ at $2^{16}$ members against $1{,}132\vB$ in FULL. This and the settlement figure below assume a proof that can start above height 0 (a start-height field), or a dense tree of depth exactly $k$: the opcode's empty chain starts at $\Emp_0$, so without either a height-$h$ proof carries every empty level, about $480\vB$ more per merge or rewrite at $2^{16}$ members.
 
 It does little for batches. A rewrite is dominated by a per-position step of about 376 bytes of script at $h = 6$, which the
 opcode does not touch: settling pending receives costs $547\vB$ a pair
@@ -224,10 +224,10 @@ sigop budget.
 \paragraph{Artefact.} Every number here is regenerated from the
 repository~\cite{layertreerepo} at the revision on the title page
 (\GitHash) by the scripts under \path{tools/}: \path{test_scripts.py}
-(1{,}610 checks; \texttt{-{}-rewrite} and \texttt{-{}-subtree} print the
-cohort shapes), \path{test_mid.py} (1{,}391), \path{test_min.py} (57),
-\path{test_ccv.py} (4{,}295), \path{test_chan.py} (220), \path{test_msu.py}
-(133), \path{gen_listings.py} (the size table), \path{fee_analysis.py}
+(1{,}680 checks; \texttt{-{}-rewrite} and \texttt{-{}-subtree} print the
+cohort shapes), \path{test_mid.py} (1{,}459), \path{test_min.py} (70),
+\path{test_ccv.py} (4{,}459), \path{test_chan.py} (235), \path{test_msu.py}
+(244), \path{gen_listings.py} (the size table), \path{fee_analysis.py}
 (the fee model), \path{gen_golden.py} and \path{experiments/radix4.py}
 (55); by \texttt{go test ./...}; and by \texttt{lake build} in
 \path{formal/}, which prints the axiom audit. Figure coordinates are
