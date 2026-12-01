@@ -42,8 +42,11 @@ TAG_CHAN_UPD = "LayerTree/chan/update"
 TAG_CHAN_SET = "LayerTree/chan/settle"
 
 # C.3.5: state numbers live in the timestamp range of nLockTime.
+# MAX_STATE = 2^30 keeps S + n + 1 below 2^31 (a 4-byte 0xC0 CScriptNum, so
+# REBIND_n stays 81 bytes in both tapleaf versions) and well below current
+# median time past (~1.77e9), so no state number can freeze update_n.
 S = 500_000_000
-MAX_STATE = (1 << 32) - 1 - S - 1   # REBIND_n pushes S + n + 1 < 2^32
+MAX_STATE = 1 << 30
 
 # C.3.3 / C.3.4: transaction constants.
 CHAN_TX_VERSION = 3                 # TRUC (BIP-431)
@@ -55,9 +58,12 @@ P2A_SPK = bytes([0x51, 0x02, 0x4E, 0x73])   # OP_1 <0x4e73>, the P2A anchor
 # output below DUST_CHAN is omitted and its value goes to the anchor. The
 # RECOMMENDED value is the P2TR dust threshold under Bitcoin Core's default
 # dust relay fee. DUST_P2A is the anchor's own threshold under the same
-# policy: an anchor carrying less than it is the one dust output.
+# policy: an anchor carrying less than it is the one dust output. MAX_DUST_CHAN
+# caps dust_chan so a hostile peer cannot route large balances into the
+# anyone-can-spend P2A anchor.
 DUST_CHAN = 330
 DUST_P2A = 240
+MAX_DUST_CHAN = 10_000
 
 
 # ------------------------------------------------------- channel context --
@@ -225,7 +231,8 @@ class Channel:
         self.csv_delay, self.mode = csv_delay, mode
         # dust_chan is a channel parameter like evict_after: agreed at
         # opening and not part of chan_id (C.3.4).
-        assert dust_chan >= DUST_CHAN
+        assert 0 < csv_delay < (1 << 16)
+        assert DUST_CHAN <= dust_chan <= MAX_DUST_CHAN and dust_chan < capacity
         self.dust_chan = dust_chan
         self.chan_id = chan_id(tree_id, owner_key, nonce, p_chan, capacity, epoch, csv_delay)
         self.ctx_upd = ctx_upd(self.chan_id)
@@ -280,6 +287,7 @@ class Channel:
 
 def htlc_output(internal_x, payment_hash, cltv_expiry, offerer_claim, recipient_claim, mode="c2"):
     """An HTLC output of C.4.1: leaves [HTLC_SUCCESS, HTLC_TIMEOUT]."""
+    assert 0 <= cltv_expiry < S
     return TapOutput(internal_x, [htlc_success_script(payment_hash, recipient_claim),
                                   htlc_timeout_script(cltv_expiry, offerer_claim)], mode)
 

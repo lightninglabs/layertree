@@ -1052,6 +1052,63 @@ def report_sizes():
     return rows
 
 
+def test_chan_bounds():
+    """Channel parameter and script bounds:
+      * HTLC_TIMEOUT rejects cltv_expiry >= S (timestamp domain);
+      * MAX_STATE = 2^30 keeps REBIND_n at 81 bytes in both 0xC2 and 0xC0 and
+        update_{MAX_STATE} final at current MTP;
+      * dust_chan is bounded by [DUST_CHAN, MAX_DUST_CHAN] and < capacity."""
+    p_sk = sk("P_chan")
+    p_chan = pubkey_x(p_sk)
+    uk, vk = pubkey_x(sk("U-payout")), pubkey_x(sk("V-payout"))
+    agg = pubkey_x(sk("htlc-agg"))
+    ph = lt.sha256(b"bounds")
+
+    # HTLC_TIMEOUT cltv_expiry < S
+    check(len(assemble(lc.htlc_timeout_script(lc.S - 1, uk), "c0")) > 0,
+          "HTLC_TIMEOUT accepts cltv_expiry = S - 1")
+    for label, fn in (("htlc_timeout_script(S)", lambda: lc.htlc_timeout_script(lc.S, uk)),
+                      ("htlc_timeout_script(-1)", lambda: lc.htlc_timeout_script(-1, uk)),
+                      ("htlc_output(S)", lambda: lc.htlc_output(agg, ph, lc.S, uk, vk))):
+        try:
+            fn()
+            check(False, f"{label} rejected")
+        except AssertionError:
+            check(True, f"{label} rejected")
+
+    # MAX_STATE = 2^30: 81B REBIND in both modes and mineable at MTP
+    check(lc.MAX_STATE == (1 << 30), "MAX_STATE is 2^30")
+    check(lc.S + lc.MAX_STATE < MTP, "S + MAX_STATE is below current MTP")
+    for mode in ("c2", "c0"):
+        chain = Chain(800_000)
+        ch = lc.Channel(TREE_ID, pubkey_x(sk("o")), 1, p_chan, 1_000_000, 0, 144, mode)
+        rb = assemble(lc.rebind_script(lc.MAX_STATE, ch.ctx_upd, p_chan), mode)
+        check(len(rb) == 81, f"REBIND_{{MAX_STATE}} is 81 bytes in {mode}, got {len(rb)}")
+        party = Party(ch, p_sk)
+        party.sign_state(lc.MAX_STATE, ch.settle_outputs(600_000, 400_000, uk, vk))
+        f_op = chain.fund(ch.capacity, ch.funding.spk)
+        chain.mine(party.update(chain, lc.MAX_STATE, f_op))
+        check(True, f"update_{{MAX_STATE}} mines cleanly at MTP in {mode}")
+    try:
+        lc.rebind_script(lc.MAX_STATE + 1, bytes(32), p_chan)
+        check(False, "rebind_script(MAX_STATE + 1) rejected")
+    except AssertionError:
+        check(True, "rebind_script(MAX_STATE + 1) rejected")
+
+    # dust_chan upper bounds
+    ch_max_dust = lc.Channel(TREE_ID, pubkey_x(sk("o")), 1, p_chan, 20_000, 0, 144, dust_chan=lc.MAX_DUST_CHAN)
+    check(ch_max_dust.dust_chan == lc.MAX_DUST_CHAN, "dust_chan = MAX_DUST_CHAN accepted when < capacity")
+    for label, cap, dc in (("dust_chan > MAX_DUST_CHAN", 1_000_000, lc.MAX_DUST_CHAN + 1),
+                           ("dust_chan == capacity", 5_000, 5_000),
+                           ("dust_chan > capacity", 5_000, 6_000)):
+        try:
+            lc.Channel(TREE_ID, pubkey_x(sk("o")), 1, p_chan, cap, 0, 144, dust_chan=dc)
+            check(False, f"{label} rejected")
+        except AssertionError:
+            check(True, f"{label} rejected")
+    print("channel bounds: cltv_expiry < S, MAX_STATE = 2^30 (81B in 0xC2/0xC0), dust_chan bounded")
+
+
 if __name__ == "__main__":
     for mode in ("c2", "c0"):
         test_state_machine(mode)
@@ -1062,6 +1119,7 @@ if __name__ == "__main__":
     check(sz[("c2", "update_n (rebind)")] == 161, "update_n bound to U_j is 161 vB (C.5.4)")
     check(sz[("c2", "settle_n (2 HTLCs)")] == 204 + 43 * 2, "settle_n with 2 HTLCs is 204 + 43h vB (C.5.4)")
     test_dust_floor()
+    test_chan_bounds()
     test_lease_and_evictor()
     test_mid_collation_limit()
     test_deadlines()
