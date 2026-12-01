@@ -87,6 +87,10 @@ SKELETON_ENDO_WU = (
 
 EXTRA_PAYOUT_WU = vb_to_wu(PAYOUT_OUTPUT_VB)  # each payout beyond the first
 
+# Subsequent key-path spend of the exited P2TR payout output:
+# 41 vB input (164 WU) + 66 WU witness (count=1, len=64, 64B sig) = 230 WU (57.5 vB).
+SPEND_P2TR_WU = vb_to_wu(TREE_INPUT_VB) + 66
+
 
 # ---------------------------------------------------------------------------
 # Parse spec/scripts/sizes.md
@@ -163,17 +167,17 @@ def breakeven_balances(fee_sat, pcts=BREAKEVEN_PCTS):
     return {p: math.ceil(fee_sat / p) for p in pcts}
 
 
-def min_economical_leaf(fee_sat, endogenous=False, dust=DUST_LIMIT_SAT):
-    """Smallest leaf amount for which the exit is not a pure loss and the
-    payout output clears the dust limit."""
+def min_economical_leaf(fee_sat, spend_fee_sat=0, endogenous=False, dust=DUST_LIMIT_SAT):
+    """Smallest leaf amount for which the exit clears the P2TR dust limit
+    (payout >= dust, i.e. >= 330 sat) and nets strictly positive value after
+    paying `fee_sat` (and optionally `spend_fee_sat` to spend the exited P2TR
+    output)."""
     if endogenous:
-        # output = leaf - fee must be > dust  =>  leaf > fee + dust
-        return fee_sat + dust + 1
+        # payout = leaf - fee_sat must be >= dust and > spend_fee_sat.
+        return fee_sat + max(dust, spend_fee_sat + 1)
     else:
-        # output = leaf (unchanged); leaf must clear dust AND exceed the
-        # fee it costs to recover it (otherwise the exit nets negative
-        # value even though fees are paid from elsewhere).
-        return max(fee_sat, dust) + 1
+        # payout = leaf must be >= dust and > fee_sat + spend_fee_sat.
+        return max(fee_sat + spend_fee_sat + 1, dust)
 
 
 # ---------------------------------------------------------------------------
@@ -367,27 +371,35 @@ def section_breakeven(reports):
 def section_min_leaf(exo_rep, endo_rep):
     lines = ["## Minimum economical leaf size\n"]
     lines.append(
-        f"Below this leaf amount the exit is a net loss (fee >= balance) or "
-        f"the payout output cannot clear the P2TR dust limit ({DUST_LIMIT_SAT} sat). "
-        "Exogenous: leaf pays out in full, fee comes from elsewhere, so the "
-        "floor is `max(fee, dust) + 1`. Endogenous (FULL-tier owner exit "
-        "only): fee is deducted from the payout, so the floor is "
-        "`fee + dust + 1`, using the endogenous transaction's own (smaller) "
-        "vbytes.\n"
+        f"Below this leaf amount the exit is a net loss (total fee >= balance) or "
+        f"the payout output falls below the P2TR dust floor ({DUST_LIMIT_SAT} sat). "
+        "Exogenous: leaf pays out in full and the fee comes from a separate input, "
+        "so the exit-only floor is `max(fee + 1, dust)` and the spend-adjusted floor "
+        "(adding the 57.5 vB / 230 WU key-path input cost `spend_fee = ceil(57.5 * rate)` "
+        "to spend the exited P2TR output later at the same rate) is "
+        "`max(fee + spend_fee + 1, dust)`. Endogenous (FULL-tier owner exit "
+        "only): fee is deducted from the payout, so the exit-only floor is "
+        "`fee + dust` and the spend-adjusted floor is "
+        "`fee + max(dust, spend_fee + 1)`.\n"
     )
     lines.append(f"**{exo_rep['label']}**: {exo_rep['vbytes']} vbytes. "
                  f"**{endo_rep['label']}**: {endo_rep['vbytes']} vbytes.\n")
-    headers = ["fee rate (sat/vB)", "exo fee (sat)", "min leaf, exogenous",
-               "endo fee (sat)", "min leaf, endogenous"]
+    headers = ["fee rate (sat/vB)", "exo fee (sat)", "min leaf, exo",
+               "min leaf, exo (+57.5 vB spend)",
+               "endo fee (sat)", "min leaf, endo",
+               "min leaf, endo (+57.5 vB spend)"]
     body = []
     for r in FEE_RATES:
         exo_fee = exo_rep["fees"][r]
         endo_fee = endo_rep["fees"][r]
+        spend_fee = math.ceil(SPEND_P2TR_WU * r / 4)
         body.append([
             r, fmt_sat(exo_fee),
             fmt_sat(min_economical_leaf(exo_fee, endogenous=False)),
+            fmt_sat(min_economical_leaf(exo_fee, spend_fee_sat=spend_fee, endogenous=False)),
             fmt_sat(endo_fee),
             fmt_sat(min_economical_leaf(endo_fee, endogenous=True)),
+            fmt_sat(min_economical_leaf(endo_fee, spend_fee_sat=spend_fee, endogenous=True)),
         ])
     lines.append(md_table(headers, body))
     lines.append("")
@@ -436,6 +448,8 @@ def main():
     reports.append(row_report("FULL sparse EXIT_1, D=32 (six leaves)", find_row(rows, "S", 32, "EXIT_1 (owner)")))
     reports.append(row_report("FULL sparse EXIT_1, D=32 (2^16 members)", find_row(rows, "S/65536", 32, "EXIT_1 (owner)")))
     reports.append(row_report("FULL sparse EXIT_1, D=64 (six leaves)", find_row(rows, "S", 64, "EXIT_1 (owner)")))
+    reports.append(row_report("CCV dense EXIT_1, D=16", find_row(rows, "CCV/D", 16, "EXIT_1 (owner)")))
+    reports.append(row_report("CCV-c0 dense EXIT_1, D=16", find_row(rows, "CCV-c0/D", 16, "EXIT_1 (owner, c0)")))
     reports.append(row_report("MID dense EXIT_1, D=16", find_row(rows, "MID/D", 16, "EXIT_1 (owner)")))
     reports.append(row_report("MIN dense EXIT_1, D=16", find_row(rows, "MIN/D", 16, "EXIT_1 (owner)")))
 
