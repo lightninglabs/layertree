@@ -3144,10 +3144,16 @@ compute them from one version of the write, sign them before it signs
 that version, and hand them over before the exit key's holder signs. A
 version is the tree output a write spends and the root it leaves. Its fee
 and its other inputs and outputs can change without making another
-version. For each new body, the operator MUST NOT sign both a replacement
-voucher and any version of a write that creates the body other than the
-one the voucher was computed from, in either order. To use another
-version, it MUST use another body.
+version. Here a carve that creates a body with its claim leaf counts as a
+write that creates it. For each new body, the operator MUST NOT sign both
+a replacement voucher and any version of a write that creates the body
+other than the one the voucher was computed from, in either order. To use
+another version, it MUST use another body. A co-signed write that lowers a
+source and keeps its body MUST NOT have replacement vouchers, since they
+could be redeemed at the old amount before it confirms. If it needs them,
+it MUST change the body instead. Once the operator has built one, it MUST
+NOT sign replacement vouchers over that body. A 7.9 rule 8 transfer is not
+such a write, as it pays the recipient.
 
 The same amount is not enough to make two writes one version. If a merge
 confirms between them, the second starts from a smaller source, so the
@@ -3156,15 +3162,16 @@ would pay out the difference. The same amount over the same output is not
 enough either: one write can replace the source, and the other can keep it
 and create the new body beside it.
 
-The ledger enforces this when a write is built. It records the first
-version of each write that creates or moves a body, and marks the body if
-another version is built. It refuses a replacement voucher over a marked
-body, and by rule 1 it refuses another version once a voucher is recorded.
-A voucher for a new payment needs no such check, since after the quiet
-period no other version can confirm. If a write is rebuilt over another
-output or with another root before its replacement vouchers are signed,
-for example because a member drops out of a batch, the source needs
-another body, for example the next `seq` that rule 5 allows.
+The ledger enforces this when a write or a carve is built. It records the
+first version that creates or moves each body. It marks the body if
+another version is built, or a write that lowers the body's amount where
+it stands. It refuses a replacement voucher over a marked body, and by
+rule 1 it refuses another version once a voucher is recorded. A voucher
+for a new payment needs no such check, since after the quiet period no
+other version can confirm. If a write is rebuilt over another output or
+with another root before its replacement vouchers are signed, for example
+because a member drops out of a batch, the source needs another body, for
+example the next `seq` that rule 5 allows.
 
 **Quiet period.** A level is right for one amount of one body, and a
 co-signed write that changes the source may confirm late, lose to another
@@ -3205,13 +3212,15 @@ its replacement vouchers and signs the write in separate steps, then the
 recipient signs it, and other steps can come between these. The model
 starts with the source already final, so it does not cover its creation.
 Removing rule 1, the replacement vouchers, the quiet period or the rule on
-versions, or comparing versions only by their amounts, breaks the safety
-of at least one party. Rule 2 is not needed there if the operator's quiet
-period starts when it builds a write, as in the code, but it is if the
-quiet period starts when the operator signs. It stays because the record
-can enforce it without the chain. Signing writes only over a final state
-is not needed there either, now that each new body has one version. It
-stays because the model covers only one source and no other leaves.
+versions, comparing versions only by their amounts, or letting a
+replacement voucher name a body that a write lowers in place, breaks the
+safety of at least one party. The model has no carves. Rule 2 is not
+needed there if the operator's quiet period starts when it builds a write,
+as in the code, but it is if the quiet period starts when the operator
+signs. It stays because the record can enforce it without the chain.
+Signing writes only over a final state is not needed there either, now
+that each new body has one version. It stays because the model covers only
+one source and no other leaves.
 
 The operator MUST make each record durable before it releases the
 signature, and MUST NOT remove one, including on a reorganisation. The

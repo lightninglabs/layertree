@@ -102,10 +102,24 @@ Decisions up to 0.15.2 are in `design/status.md`.
   must not sign both a replacement voucher and any version other than the
   one it was computed from (9.5). A version is the tree output spent and
   the root it leaves. `FloorLedger` records the versions when they are
-  built. It refuses the voucher with `ErrWriteRebuilt` if there are two,
-  and refuses to build another once there is a voucher. A write that is
+  built. It refuses the voucher with `ErrAmbiguous` if there are two, and
+  refuses to build another once there is a voucher. A write that is
   rebuilt before then needs another body for the source. `FloorRecord` has
-  two new fields, which a `FloorStore` has to keep.
+  two new fields, `Version` and `Ambiguous`, which a `FloorStore` has to
+  keep.
+- **Replacement vouchers over a body with two possible amounts.** Two more
+  cases paid 150,000 sat when 100,000 was owed, in the same builders and
+  the ledger. In one, the level was computed from a write that lowered the
+  source and kept its body, and was redeemed before the write confirmed. In
+  the other, a `SPLIT` and a write created the same body. The second needs
+  a tree with `SPLIT`, which a pending-leaf tree cannot have (9.6.3). Only
+  the operator could lose by either. The claim leaf of a carve now counts
+  as a version. A write that lowers a source and keeps its body cannot
+  have replacement vouchers, so a write that needs them has to change the
+  body (9.5). `SignReplacementVoucher` refuses both with `ErrAmbiguous`,
+  as long as the transaction was built with the ledger set. A 7.9 rule 8
+  transfer is not affected. Once the decrease is final, the operator can
+  sign over the body with `SignPaymentVoucher`.
 - **Early eviction and reclaim under `0xC0`.** With `evict_after` at 128,
   32,768 or 8,388,608, a witness could give the height as a negative zero,
   which `OP_CHECKLOCKTIMEVERIFY` reads as 0. A miner that ignored
@@ -147,7 +161,7 @@ Decisions up to 0.15.2 are in `design/status.md`.
   the real script to refuse it ([#14](https://github.com/lightninglabs/layertree/issues/14), [#16](https://github.com/lightninglabs/layertree/issues/16), [#18](https://github.com/lightninglabs/layertree/issues/18), the merge level and
   every `0xC0` lock-time check).
 - **TLA+ (`formal/tla/`):** merge replay, the floor rule and `chan_id`
-  reuse ([#19](https://github.com/lightninglabs/layertree/issues/19), [#30](https://github.com/lightninglabs/layertree/issues/30)). There are 35 configurations. Each safe one is explored
+  reuse ([#19](https://github.com/lightninglabs/layertree/issues/19), [#30](https://github.com/lightninglabs/layertree/issues/30)). There are 36 configurations. Each safe one is explored
   completely, and each one with a needed rule removed breaks a named
   property.
 - **P (`formal/p/`):** time, signing, towers, pinning, sighashes and anchors

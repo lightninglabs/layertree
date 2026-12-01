@@ -41,11 +41,13 @@ var (
 		"use another, with a new nonce if a carve voucher creates " +
 		"the leaf (spec 9.5)")
 
-	// ErrWriteRebuilt is returned for a replacement voucher over a body
-	// that has been built in two versions of a write. Its level is right
-	// for only one of them, and either may confirm.
-	ErrWriteRebuilt = errors.New("txn: two versions of a write create " +
-		"this body, so use another (spec 9.5)")
+	// ErrAmbiguous is returned for a replacement voucher over a body that
+	// may hold more than one amount. Two versions of a write or a carve
+	// that creates it have been built, or a write that lowers it where it
+	// stands. The voucher's level is right for only one of them, and any
+	// may confirm.
+	ErrAmbiguous = errors.New("txn: more than one transaction sets this " +
+		"body's amount, so use another (spec 9.5)")
 
 	// ErrLeafReused is returned for a new leaf whose owner key and nonce
 	// another leaf of the same tree has, or a leaf with merge vouchers
@@ -91,8 +93,8 @@ func residualKey(treeID [32]byte, source *tree.Leaf) FloorKey {
 }
 
 // FloorRecord is what the operator has signed or built under one body, or
-// signed under one owner key and nonce. Raised, Write and Rebuilt are used
-// only for a body.
+// signed under one owner key and nonce. Raised, Version and Ambiguous
+// are used only for a body.
 type FloorRecord struct {
 	// Floor is set once a merge voucher has been signed.
 	Floor bool
@@ -107,26 +109,36 @@ type FloorRecord struct {
 	// stands has been approved for signing.
 	Raised bool
 
-	// Write is the first version built of a write that creates the body,
-	// or moves it. It is zero if there is none.
-	Write [32]byte
+	// Version is the first version built of a write or a carve that
+	// creates the body or moves it. It is zero if there is none.
+	Version [32]byte
 
-	// Rebuilt is set once a second version has been built.
-	Rebuilt bool
+	// Ambiguous is set once a second version has been built, or a write
+	// that lowers the body's amount where it stands.
+	Ambiguous bool
 }
 
-// writeVersion identifies a version of a write: the tree output it spends
-// and the whole state it leaves. One source's amounts are not enough. The
+// created records a version that creates the body or moves it.
+func (f *FloorRecord) created(version [32]byte) {
+	if f.Version == [32]byte{} {
+		f.Version = version
+	}
+	if f.Version != version {
+		f.Ambiguous = true
+	}
+}
+
+// stepVersion identifies a version of a step: the tree output it spends and
+// the whole state it leaves. One source's amounts are not enough. The
 // same amount over a different output can follow a merge, and the same
 // output with a different state can keep the old source as well. Fees and
 // other inputs are left out, so they can change without a new version.
-func writeVersion(op wire.OutPoint, next *tree.Tree) [32]byte {
+func stepVersion(op wire.OutPoint, next *tree.Tree) [32]byte {
 	root := next.Root()
 	h := sha256.New()
 	h.Write(op.Hash[:])
 	h.Write(tree.Le32(op.Index))
 	h.Write(root.Hash[:])
-	h.Write(tree.Le64(root.Sum))
 
 	var version [32]byte
 	copy(version[:], h.Sum(nil))
@@ -216,10 +228,14 @@ func (l *FloorLedger) SignPaymentVoucher(ownerKey *btcec.PrivateKey,
 // already released: one that replaces vouchers a write voids, or one the
 // operator redeems itself to settle. It can be signed in a quiet period, so
 // it must never cover a new payment. The quiet period does not check this.
-// Build the write first, compute floor from it, and sign the write last. It
-// returns ErrWriteRebuilt if the source's body has been built in more than
-// one version, since floor is right for only one. SignPaymentVoucher does
-// not, as no other version can confirm once the quiet period is over.
+// To replace the vouchers a write voids, build the write that creates the
+// new body first, compute floor from it, and sign the write last. Never
+// compute floor from a write that lowers the source under the same body,
+// since the voucher could be redeemed at the old amount. Such a write has to
+// change the body instead. SignReplacementVoucher returns ErrAmbiguous for a
+// body that a write has lowered, or that has been built in more than one
+// version. SignPaymentVoucher does not, as nothing else that was recorded
+// can confirm once the quiet period is over.
 //
 // It is the source owner's merge voucher for CLAIM^m (spec
 // 7.5.4), or for CLAIM^hm with a payment hash: a BIP-340 signature over
@@ -255,8 +271,8 @@ func (l *FloorLedger) signVoucher(ownerKey *btcec.PrivateKey,
 	if record.Raised {
 		return nil, ErrRaiseSigned
 	}
-	if replacement && record.Rebuilt {
-		return nil, ErrWriteRebuilt
+	if replacement && record.Ambiguous {
+		return nil, ErrAmbiguous
 	}
 	idKey := leafKey(treeID, source)
 	id := l.records[idKey]
@@ -332,14 +348,16 @@ func count(treeID [32]byte, t *tree.Tree) map[FloorKey]int {
 }
 
 // approve reports whether the operator may co-sign the step from cur to
-// next, and records durably every body the step raises. A leaf whose body a
+// next. It durably records every body the step raises or lowers where it
+// stands, and the version of every body it creates or moves. A leaf whose body a
 // voucher names may only stay where it is, at its amount or less. To replace
 // vouchers, build the write to the new body first, then sign its vouchers,
 // then sign the write, and have the exit key's holder sign it last. Once the
 // new body has a voucher, the write cannot be rebuilt. If it was rebuilt
-// before that, the new body cannot have a replacement voucher. So at most
-// one version exists of a write that has them, whichever came first.
-func (l *FloorLedger) approve(treeID [32]byte, op wire.OutPoint,
+// before that, the new body cannot have a replacement voucher. Nor can a
+// body that is lowered, except by a 7.9 rule 8 transfer, which pays the
+// recipient.
+func (l *FloorLedger) approve(r rules, op wire.OutPoint,
 	cur, next *tree.Tree) error {
 
 	l.mu.Lock()
@@ -348,16 +366,29 @@ func (l *FloorLedger) approve(treeID [32]byte, op wire.OutPoint,
 	// Check every leaf before recording any, so a refused write leaves no
 	// record behind.
 	changed := make(map[FloorKey]FloorRecord)
-	version := writeVersion(op, next)
+	version := stepVersion(op, next)
+	treeID := r.treeID
 	had, has := count(treeID, cur), count(treeID, next)
 	for pos, leaf := range next.Leaves {
 		old := cur.Leaves[pos]
 		key := floorKey(treeID, leaf)
 		stays := old != nil && floorKey(treeID, old) == key
-		if stays && leaf.Amount <= old.Amount {
+		if stays && leaf.Amount == old.Amount {
 			continue
 		}
-		record := l.records[key]
+
+		// Another leaf of this step may have the same body.
+		record, ok := changed[key]
+		if !ok {
+			record = l.records[key]
+		}
+		if stays && leaf.Amount < old.Amount {
+			if !r.transferred(cur, next, pos&^1) {
+				record.Ambiguous = true
+				changed[key] = record
+			}
+			continue
+		}
 		if record.Floor {
 			return fmt.Errorf("position %d: %w", pos, ErrFloorSigned)
 		}
@@ -370,13 +401,10 @@ func (l *FloorLedger) approve(treeID [32]byte, op wire.OutPoint,
 		if has[id] > had[id] && (has[id] > 1 || l.records[id].Floor) {
 			return fmt.Errorf("position %d: %w", pos, ErrLeafReused)
 		}
-		switch {
-		case stays:
+		if stays {
 			record.Raised = true
-		case record.Write == [32]byte{}:
-			record.Write = version
-		case record.Write != version:
-			record.Rebuilt = true
+		} else {
+			record.created(version)
 		}
 		changed[key] = record
 	}
@@ -404,7 +432,7 @@ func (st *TreeState) approveWrite(r rules, next *tree.Tree) error {
 	// A refused write must not start a quiet period, so the ledger goes
 	// first. If the record then fails, the write is refused and what is
 	// left in the ledger can only refuse more.
-	err := st.Ledger.approve(r.treeID, st.OutPoint, st.Tree, next)
+	err := st.Ledger.approve(r, st.OutPoint, st.Tree, next)
 	if err != nil {
 		return err
 	}
@@ -416,11 +444,13 @@ func (st *TreeState) approveWrite(r rules, next *tree.Tree) error {
 // new leaf. It also refuses a claim leaf that shares its owner key and nonce
 // with any leaf of the current state. That includes the source, even when it
 // is drained, since the claim leaf could stand in for it at another amount.
-// What is left of the source goes through approveResidual. An operator signs
+// It records the claim leaf's body as created by this version, and what is
+// left of the source goes through approveResidual. An operator signs
 // a carve as the owner of its source, so approveWrite does not see it. The
 // checks do not depend on who owns the source, so set the ledger only to
 // build the operator's own carves. A member may keep its pair in a drain.
-func (st *TreeState) approveCarve(r rules, source, claim *tree.Leaf) error {
+func (st *TreeState) approveCarve(r rules, source, claim *tree.Leaf,
+	next *tree.Tree) error {
 
 	if st.Ledger == nil || !r.merge {
 		return nil
@@ -429,15 +459,20 @@ func (st *TreeState) approveCarve(r rules, source, claim *tree.Leaf) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if l.records[floorKey(r.treeID, claim)].Floor {
+	key := floorKey(r.treeID, claim)
+	record := l.records[key]
+	if record.Floor {
 		return fmt.Errorf("txn: claim leaf: %w", ErrFloorSigned)
 	}
 	id := leafKey(r.treeID, claim)
 	if count(r.treeID, st.Tree)[id] > 0 || l.records[id].Floor {
 		return fmt.Errorf("txn: claim leaf: %w", ErrLeafReused)
 	}
-	if source.Amount == claim.Amount {
-		return nil
+	if source.Amount != claim.Amount {
+		if err := l.approveResidual(r.treeID, source); err != nil {
+			return err
+		}
 	}
-	return l.approveResidual(r.treeID, source)
+	record.created(stepVersion(st.OutPoint, next))
+	return l.put(key, record)
 }

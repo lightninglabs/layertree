@@ -484,7 +484,13 @@ func TestBuildersStartQuietPeriod(t *testing.T) {
 				}
 				_, err = ledger.SignReplacementVoucher(signer,
 					a.treeID(), a.p, replayFloor, nil)
-				if err != nil {
+				// Both writes that lower P keep its body, so a
+				// replacement could be redeemed at the old amount.
+				var want error
+				if name == "decrease" || name == "REWRITE" {
+					want = ErrAmbiguous
+				}
+				if !errors.Is(err, want) {
 					t.Fatalf("%s: replacement = %v", name, err)
 				}
 				chain.spend(src.OutPoint, prevOutPoint(1))

@@ -1028,7 +1028,7 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 	body = append(body, items...)
 
 	// auth has checked any voucher by now, so a bad one records nothing.
-	if err := st.approveCarve(r, src, claim); err != nil {
+	if err := st.approveCarve(r, src, claim, next); err != nil {
 		return nil, nil, err
 	}
 

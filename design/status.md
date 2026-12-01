@@ -369,7 +369,9 @@ re-litigated by accident. Details are in `design/review.md` (F-numbers).
     replacement vouchers over a new body only if one version of its
     write has been built, where a version is the output spent and the
     root it leaves (F51). The same amount, or the same amount over the
-    same output, was not enough. (d) `NONNEG` before every `0xC0`
+    same output, was not enough. The claim leaf of a carve counts as a
+    version, and a body that a write lowers in place cannot have
+    replacement vouchers. (d) `NONNEG` before every `0xC0`
     lock-time check (F50), instead of excluding three heights. (e) Guard
     removal tests, TLA+ and P models, and an obligations register. This
     supersedes decision 29's rule that the operator advances `L`'s `seq`

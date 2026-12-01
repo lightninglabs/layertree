@@ -355,7 +355,7 @@ func TestFloorLedgerStore(t *testing.T) {
 	if !errors.Is(err, store.fail) || sig != nil {
 		t.Fatalf("signed without a record: %v", err)
 	}
-	err = ledger.approve(id, prevOutPoint(0), at(p), at(up(p)))
+	err = ledger.approve(rules{treeID: id}, prevOutPoint(0), at(p), at(up(p)))
 	if !errors.Is(err, store.fail) {
 		t.Fatalf("approved without a record: %v", err)
 	}
@@ -379,7 +379,7 @@ func TestFloorLedgerStore(t *testing.T) {
 	}
 
 	// q's raise is in the same refused write as p's, so it leaves nothing.
-	err = ledger.approve(id, prevOutPoint(0), at(p, q), at(up(p), up(q)))
+	err = ledger.approve(rules{treeID: id}, prevOutPoint(0), at(p, q), at(up(p), up(q)))
 	if !errors.Is(err, ErrFloorSigned) {
 		t.Fatalf("mixed write = %v", err)
 	}
@@ -390,7 +390,7 @@ func TestFloorLedgerStore(t *testing.T) {
 	// Another lineage's body is another body.
 	other := id
 	other[0]++
-	if err := ledger.approve(other, prevOutPoint(0), at(p), at(up(p))); err != nil {
+	if err := ledger.approve(rules{treeID: other}, prevOutPoint(0), at(p), at(up(p))); err != nil {
 		t.Fatalf("raise in another lineage: %v", err)
 	}
 }
@@ -790,11 +790,20 @@ func TestCarveNeedsNewPair(t *testing.T) {
 			}
 
 			claim.Amount = a.p.Amount
-			_, _, err = BuildSplit(a.st, 2, 2, claim,
+			_, next, err := BuildSplit(a.st, 2, 2, claim,
 				&TxOpts{Inputs: a.fee(600)})
-			if err != nil || len(store.records) != 0 {
-				t.Fatalf("drain: %v, %d records", err,
-					len(store.records))
+			a.must(err)
+
+			// A drain leaves nothing of its source, so it records
+			// only the version that creates the claim leaf.
+			want := map[FloorKey]FloorRecord{
+				floorKey(a.treeID(), claim): {
+					Version: stepVersion(a.st.OutPoint, next),
+				},
+			}
+			if !maps.Equal(store.records, want) {
+				t.Fatalf("drain recorded %v, want %v", store.records,
+					want)
 			}
 		})
 	}
@@ -885,7 +894,7 @@ func TestReplacementNeedsOneVersion(t *testing.T) {
 			_, _, err = build(a, next, 200_000)
 			a.must(err)
 			restart()
-			if err := voucher(next); !errors.Is(err, ErrWriteRebuilt) {
+			if err := voucher(next); !errors.Is(err, ErrAmbiguous) {
 				t.Fatalf("voucher after two versions = %v", err)
 			}
 
@@ -898,7 +907,10 @@ func TestReplacementNeedsOneVersion(t *testing.T) {
 			a.must(err)
 
 			// A body built once is not affected.
-			a.must(voucher(withAmountSeq(a.p, 200_000, 3)))
+			next = withAmountSeq(a.p, 200_000, 3)
+			_, _, err = build(a, next, 200_000)
+			a.must(err)
+			a.must(voucher(next))
 		})
 
 		// Each of these differs from the first version in only one way.
@@ -941,10 +953,179 @@ func TestReplacementNeedsOneVersion(t *testing.T) {
 				a.must(change(a, next))
 				_, err = a.st.Ledger.SignReplacementVoucher(signer,
 					a.treeID(), next, 100_000, nil)
-				if !errors.Is(err, ErrWriteRebuilt) {
+				if !errors.Is(err, ErrAmbiguous) {
 					t.Fatalf("voucher = %v", err)
 				}
 			})
 		}
+	}
+}
+
+// TestReplacementNeedsOneAmount covers two more ways for a body to hold
+// another amount than its level was computed from: a decrease under the same
+// body, and a SPLIT and a write that create the same body. Each pays 150,000
+// when 100,000 is owed. The ledger must refuse the voucher whichever comes
+// first, also after a restart.
+func TestReplacementNeedsOneAmount(t *testing.T) {
+	signer := sk("operator-owner")
+	for tier, opts := range mergeOptions(sk("operator")) {
+		lower := func(a *replay) (*Spend, *tree.Tree, error) {
+			return BuildUpdate(a.st, 2, withAmountSeq(a.p, 150_000, 0),
+				&TxOpts{Inputs: a.fee(600)})
+		}
+		created := func(a *replay, amount uint64) *tree.Leaf {
+			c := *a.p
+			c.Amount, c.Nonce = amount, c.Nonce+1
+			return &c
+		}
+		split := func(a *replay) (*Spend, *tree.Tree, error) {
+			return BuildSplit(a.st, 2, 2, created(a, 200_000),
+				&TxOpts{Inputs: a.fee(600)})
+		}
+		write := func(a *replay) (*Spend, *tree.Tree, error) {
+			return BuildUpdate(a.st, 2, created(a, 150_000),
+				&TxOpts{Inputs: a.fee(600)})
+		}
+
+		// overpay redeems a level computed from 150,000 while the body
+		// holds 200,000.
+		overpay := func(t *testing.T, a *replay, vsig []byte) {
+			s, next, err := BuildMerge(a.st, 2, 3, 50_000, vsig, nil,
+				&TxOpts{Inputs: a.fee(600)})
+			a.must(a.confirm(s, next, err))
+			paid := a.st.Tree.Leaves[3].Amount - a.l.Amount
+			if paid != 150_000 {
+				t.Fatalf("paid %d", paid)
+			}
+		}
+		t.Run(tier.String()+"/lowered attack", func(t *testing.T) {
+			a := newReplay(t, opts)
+			_, _, err := lower(a)
+			a.must(err)
+			vsig, err := mergeVoucher(a.world,
+				withAmountSeq(a.p, 150_000, 0), 50_000, nil)
+			a.must(err)
+			overpay(t, a, vsig)
+		})
+		t.Run(tier.String()+"/split attack", func(t *testing.T) {
+			a := newReplay(t, opts)
+			vsig, err := mergeVoucher(a.world, created(a, 150_000),
+				50_000, nil)
+			a.must(err)
+			s, next, err := split(a)
+			a.must(a.confirm(s, next, err))
+			overpay(t, a, vsig)
+		})
+
+		type step func(a *replay) (*Spend, *tree.Tree, error)
+		for name, c := range map[string]struct {
+			steps []step
+			leaf  func(a *replay) *tree.Leaf
+			want  error
+		}{
+			"lowered": {[]step{lower}, func(a *replay) *tree.Leaf {
+				return a.p
+			}, ErrAmbiguous},
+			"split, write": {[]step{split, write},
+				func(a *replay) *tree.Leaf {
+					return created(a, 150_000)
+				}, ErrAmbiguous},
+			"write, split": {[]step{write, split},
+				func(a *replay) *tree.Leaf {
+					return created(a, 150_000)
+				}, ErrAmbiguous},
+			"split": {[]step{split, split},
+				func(a *replay) *tree.Leaf {
+					return created(a, 200_000)
+				}, nil},
+			"write": {[]step{write, write},
+				func(a *replay) *tree.Leaf {
+					return created(a, 150_000)
+				}, nil},
+		} {
+			t.Run(tier.String()+"/"+name, func(t *testing.T) {
+				a := newReplay(t, opts)
+				chain := newTestChain(prevOutPoint(9))
+				quiet, _ := newQuiet(t, chain)
+				store := &memFloors{
+					records: make(map[FloorKey]FloorRecord),
+				}
+				for _, build := range append(c.steps, nil) {
+					var err error
+					a.st.Ledger, err = NewFloorLedger(store, quiet)
+					a.must(err)
+					if build != nil {
+						_, _, err = build(a)
+						a.must(err)
+					}
+				}
+				leaf := c.leaf(a)
+				_, err := a.st.Ledger.SignReplacementVoucher(signer,
+					a.treeID(), leaf, 50_000, nil)
+				if !errors.Is(err, c.want) {
+					t.Fatalf("voucher = %v, want %v", err, c.want)
+				}
+
+				// A new payment is fine once the rest has settled.
+				chain.spend(a.st.OutPoint, prevOutPoint(8))
+				_, err = a.st.Ledger.SignPaymentVoucher(signer,
+					Source{a.treeID(), leaf, prevOutPoint(9)},
+					50_000, nil)
+				a.must(err)
+			})
+		}
+
+		t.Run(tier.String()+"/voucher first", func(t *testing.T) {
+			a := newReplay(t, opts)
+			a.st.Ledger, _ = testLedger(t)
+			_, _, err := write(a)
+			a.must(err)
+			_, err = a.st.Ledger.SignReplacementVoucher(signer,
+				a.treeID(), created(a, 150_000), 50_000, nil)
+			a.must(err)
+			if _, _, err := split(a); !errors.Is(err, ErrFloorSigned) {
+				t.Fatalf("split after the voucher = %v", err)
+			}
+		})
+	}
+}
+
+// TestFloorLedgerSameBody has one step raise one leaf and lower another that
+// has the same body. Both records must be kept, whatever order they are
+// visited in. A transfer must leave its source's body alone.
+func TestFloorLedgerSameBody(t *testing.T) {
+	id := suiteTreeID()
+	reclaim := [32]byte{7}
+	p := &tree.Leaf{OwnerKey: [32]byte{1}, Amount: 1_000, Nonce: 1}
+	key := floorKey(id, p)
+	for i := 0; i < 50; i++ {
+		ledger, _ := testLedger(t)
+		cur, next := tree.New(3), tree.New(3)
+		cur.Leaves[1], cur.Leaves[4] = p, withAmountSeq(p, 2_000, 0)
+		next.Leaves[1] = withAmountSeq(p, 1_500, 0)
+		next.Leaves[4] = withAmountSeq(p, 1_500, 0)
+		err := ledger.approve(rules{treeID: id}, prevOutPoint(0), cur, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := ledger.records[key]; !r.Raised || !r.Ambiguous {
+			t.Fatalf("record = %+v", r)
+		}
+	}
+
+	src, tgt := *p, *p
+	src.EvictorKey, tgt.Nonce = reclaim, 2
+	cur, next := tree.New(3), tree.New(3)
+	cur.Leaves[2], cur.Leaves[3] = &src, &tgt
+	next.Leaves[2] = withAmountSeq(&src, 600, 0)
+	next.Leaves[3] = withAmountSeq(&tgt, 1_400, 0)
+	ledger, _ := testLedger(t)
+	err := ledger.approve(rules{treeID: id, reclaimKey: &reclaim},
+		prevOutPoint(0), cur, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ledger.records[floorKey(id, &src)].Ambiguous {
+		t.Fatal("a transfer made its source's body ambiguous")
 	}
 }

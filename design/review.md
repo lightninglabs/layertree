@@ -934,7 +934,18 @@ steps. It finds both attacks, the second without a reorganisation. 9.5 now
 makes a version the output spent and the root it leaves. The ledger
 records it at the build, refuses a replacement voucher over a body with
 two versions, and refuses another version after a voucher
-(`TestReplacementNeedsOneVersion`). With that rule, signing a write over a
+(`TestReplacementNeedsOneVersion`). A review then found two more ways for
+the body to hold another amount. One is a write that lowers the source and
+keeps its body, since a level computed from it can be redeemed before it
+confirms. The model only missed this because it did not let a replacement
+voucher name such a body, which neither 9.5 nor the code ruled out. The
+other is a `SPLIT` that creates the same body as a write. Each paid
+150,000 sat with 100,000 owed. 9.5 now rules out both. The ledger marks a
+body that a write lowers, unless the write is a 7.9 rule 8 transfer, and
+records the claim leaf of a carve as a version
+(`TestReplacementNeedsOneAmount`). The model now allows such a voucher
+unless the ledger's mark stops it, and breaks in 5 steps without the mark.
+It has no carves, so only the Go tests cover `SPLIT`. With that rule, signing a write over a
 state that is not final no longer breaks the model. Its old counterexample
 was the second attack. 9.5 keeps the rule.
 

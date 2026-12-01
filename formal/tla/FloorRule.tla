@@ -30,6 +30,8 @@ CONSTANTS
                         \* the recipient's own signature, and for the
                         \* operator at its signature or at the build:
     QuietFromBuild,     \* the operator's starts at the build, as in the code
+    MarkLowered,        \* a body that a built write lowers in place cannot
+                        \* have replacement vouchers
     Version,            \* what must match in every write that was built for
                         \* a new body before it has a replacement voucher:
                         \* "any" nothing, "amount" the amount it gives the
@@ -38,7 +40,7 @@ CONSTANTS
     Reorgs              \* how many confirmations a reorganisation may undo
 
 ASSUME /\ {NoRaiseAfterSign, NoSignAfterRaise, Replace, Quiet, QuietFromBuild,
-           FromFinal} \subseteq BOOLEAN
+           MarkLowered, FromFinal} \subseteq BOOLEAN
        /\ Version \in {"any", "amount", "write"}
        /\ Reorgs \in 0..2
 
@@ -57,14 +59,14 @@ VARIABLES
     writes,     \* fully signed writes of P that may confirm
     first,      \* for each body, the first version built that creates it,
                 \* until there is a second
-    rebuilt,    \* bodies built in more than one version
+    ambiguous,  \* bodies built in more than one version or lowered in place
     levels,     \* signed vouchers: [body, level]
     signed,     \* the most the operator has signed payments for, in total
     paid,       \* the payments whose preimages the recipient has released
     raised      \* bodies the operator has co-signed a raise of
 
-vars == <<P, undo, built, half, writes, first, rebuilt, levels, signed, paid, raised>>
-wvars == <<built, half, writes, first, rebuilt>>
+vars == <<P, undo, built, half, writes, first, ambiguous, levels, signed, paid, raised>>
+wvars == <<built, half, writes, first, ambiguous>>
 
 Init ==
     /\ P = State(0, 2, 0)
@@ -73,7 +75,7 @@ Init ==
     /\ half = {}
     /\ writes = {}
     /\ first = [b \in Bodies |-> {}]
-    /\ rebuilt = {}
+    /\ ambiguous = {}
     /\ levels = {}
     /\ signed = 0
     /\ paid = 0
@@ -119,7 +121,7 @@ Release ==
     /\ UNCHANGED <<P, undo, wvars, levels, signed, raised>>
 
 (* The operator builds a write.  The ledger checks rule 1 and records a    *)
-(* raise, or the version of a write that creates the body.                 *)
+(* raise or a decrease, or the version of a write that creates the body.   *)
 Build ==
     \E b \in Bodies, total \in 1..MaxTotal :
        LET to == State(b, total - P.drawn, P.drawn)
@@ -129,21 +131,22 @@ Build ==
           /\ w \notin built
           /\ NoRaiseAfterSign /\ b \in Floored => Same(w) /\ to.amt <= P.amt
           /\ built' = built \cup {w}
-          /\ IF Same(w) \/ b \in rebuilt
-             THEN UNCHANGED <<first, rebuilt>>
-             ELSE IF first[b] \subseteq {v}
-                  THEN first' = [first EXCEPT ![b] = {v}] /\ rebuilt' = rebuilt
-                  ELSE first' = [first EXCEPT ![b] = {}] /\ rebuilt' = rebuilt \cup {b}
+          /\ IF b \in ambiguous \/ IsRaise(w) \/ (Same(w) /\ ~MarkLowered)
+             THEN UNCHANGED <<first, ambiguous>>
+             ELSE IF ~Same(w) /\ first[b] \subseteq {v}
+                  THEN first' = [first EXCEPT ![b] = {v}] /\ ambiguous' = ambiguous
+                  ELSE first' = [first EXCEPT ![b] = {}] /\ ambiguous' = ambiguous \cup {b}
           /\ raised' = IF IsRaise(w) THEN raised \cup {b} ELSE raised
           /\ UNCHANGED <<P, undo, half, writes, levels, signed, paid>>
 
 (* The operator signs a replacement voucher computed from a write it has   *)
-(* built.  P may have changed since.                                       *)
+(* built.  P may have changed since.  The write may keep the body, which   *)
+(* only the ledger's record stops.                                         *)
 SignReplacement ==
     \E w \in built :
-       /\ Replace /\ ~Same(w) /\ paid > w.from.drawn
+       /\ Replace /\ ~IsRaise(w) /\ paid > w.from.drawn
        /\ Level(w.to, paid) >= 0
-       /\ w.to.body \notin rebuilt
+       /\ w.to.body \notin ambiguous
        /\ NoSignAfterRaise => w.to.body \notin raised
        /\ levels' = levels \cup {Voucher(w.to, paid)}
        /\ UNCHANGED <<P, undo, wvars, signed, paid, raised>>
@@ -156,7 +159,7 @@ OperatorSignsWrite ==
        /\ FromFinal => undo = <<>>
        /\ half' = IF IsRaise(w) THEN half ELSE half \cup {w}
        /\ writes' = IF IsRaise(w) THEN writes \cup {w} ELSE writes
-       /\ UNCHANGED <<P, undo, built, first, rebuilt, levels, signed, paid, raised>>
+       /\ UNCHANGED <<P, undo, built, first, ambiguous, levels, signed, paid, raised>>
 
 (* The recipient signs a new body only with replacement vouchers in hand,  *)
 (* and never agrees to a decrease that cuts into what it is owed.          *)
@@ -168,7 +171,7 @@ RecipientSignsWrite ==
        /\ (Replace \/ Same(w)) /\ paid > P.drawn => Covers(w.to, paid)
        /\ half' = half \ {w}
        /\ writes' = writes \cup {w}
-       /\ UNCHANGED <<P, undo, built, first, rebuilt, levels, signed, paid, raised>>
+       /\ UNCHANGED <<P, undo, built, first, ambiguous, levels, signed, paid, raised>>
 
 ConfirmWrite ==
     \E w \in writes :
@@ -201,7 +204,7 @@ Final ==
     /\ writes' = {}
     /\ built' \in {{}, {w \in built : w.from = P}}
     /\ undo' = <<>>
-    /\ UNCHANGED <<P, first, rebuilt, levels, signed, paid, raised>>
+    /\ UNCHANGED <<P, first, ambiguous, levels, signed, paid, raised>>
 
 Next == \/ SignPayment \/ Release \/ Build \/ SignReplacement
         \/ OperatorSignsWrite \/ RecipientSignsWrite
