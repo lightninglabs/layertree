@@ -347,7 +347,8 @@ re-litigated by accident. Details are in `design/review.md` (F-numbers).
     D4 root did not move.
 
 32. **Merge vouchers name the source's level, and `0xC0` lock times need
-    `NONNEG`** (2026-11-30, spec 0.17.0, Appendix C 0.7.0; `CHANGELOG.md`).
+    `NONNEG`** (2026-11-30, spec 0.17.0, Appendix C 0.7.0; `CHANGELOG.md`; issue 38
+    has the alternatives for (a)).
     Decided by the owner. (a) A voucher that names the target's level can
     be paid again without the operator (F49). `CLAIM^m` and `CLAIM^hm` now
     lower the source to `Y`, and the message leaves out the target's body,

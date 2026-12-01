@@ -38,7 +38,8 @@ Decisions up to 0.15.2 are in `design/status.md`.
   compiled FULL, MID and CCV scripts, a voucher for 50,000 sat paid 110,000.
   0.16.0 required a decrease to raise `seq`, which could not stop it. The new
   rule keeps the record in the source, so nothing done to the target changes
-  what a voucher pays. The operator must not raise, move or bring back a body
+  what a voucher pays. [#38](https://github.com/lightninglabs/layertree/issues/38) has the decision and its alternatives. The
+  operator must not raise, move or bring back a body
   it has signed a level for, and must not sign a level for a body it has
   raised (9.5, `FloorLedger`). `SPLIT` and the builders' other carves
   check the claim leaf against the same record. A carve voucher signed
