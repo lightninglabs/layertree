@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math/bits"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/txscript"
@@ -260,27 +259,17 @@ func finishFramed(st *TreeState, r rules, next *tree.Tree, name string,
 
 	// The covenant only fixes output 0 and the payouts; whatever value
 	// they need beyond the tree input has to come from the other inputs.
-	var inSum, outSum uint64
-	for _, txIn := range tx.TxIn {
-		po := prevOuts[txIn.PreviousOutPoint]
-		if err := checkAmount("input", po.Value); err != nil {
-			return nil, err
-		}
-		var carry uint64
-		inSum, carry = bits.Add64(inSum, uint64(po.Value), 0)
-		if carry != 0 {
-			return nil, errors.New("txn: input sum overflows 2^64")
-		}
+	spent := make([]*wire.TxOut, len(tx.TxIn))
+	for i, txIn := range tx.TxIn {
+		spent[i] = prevOuts[txIn.PreviousOutPoint]
 	}
-	for _, txOut := range tx.TxOut {
-		if err := checkAmount("output", txOut.Value); err != nil {
-			return nil, err
-		}
-		var carry uint64
-		outSum, carry = bits.Add64(outSum, uint64(txOut.Value), 0)
-		if carry != 0 {
-			return nil, errors.New("txn: output sum overflows 2^64")
-		}
+	inSum, err := sumOutputs("input", spent)
+	if err != nil {
+		return nil, err
+	}
+	outSum, err := sumOutputs("output", tx.TxOut)
+	if err != nil {
+		return nil, err
 	}
 	if outSum > inSum {
 		return nil, fmt.Errorf("txn: outputs (%d) exceed inputs (%d)",

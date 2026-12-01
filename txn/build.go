@@ -3,7 +3,6 @@ package txn
 import (
 	"errors"
 	"fmt"
-	"math/bits"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
@@ -35,6 +34,25 @@ func checkAmount(kind string, val int64) error {
 			kind, val, MaxMoney)
 	}
 	return nil
+}
+
+// sumOutputs adds up values, each checked against MaxMoney, and checks the
+// total as well: consensus caps the sum of a transaction's inputs and the sum
+// of its outputs, not only each value. Since every term is at most MaxMoney
+// and so is every partial sum, the addition cannot overflow.
+func sumOutputs(kind string, outs []*wire.TxOut) (int64, error) {
+	var sum int64
+	for _, out := range outs {
+		if err := checkAmount(kind, out.Value); err != nil {
+			return 0, err
+		}
+		sum += out.Value
+		if sum > MaxMoney {
+			return 0, fmt.Errorf("txn: the %s values sum to more "+
+				"than %d", kind, MaxMoney)
+		}
+	}
+	return sum, nil
 }
 
 // TreeInput identifies the tree output being spent: its outpoint, its amount
@@ -232,13 +250,8 @@ func (b *Builder) Tx() (*wire.MsgTx, error) {
 		tx.AddTxOut(out)
 	}
 
-	var outSum uint64
-	for _, out := range tx.TxOut {
-		var carry uint64
-		outSum, carry = bits.Add64(outSum, uint64(out.Value), 0)
-		if carry != 0 {
-			return nil, errors.New("txn: output sum overflows 2^64")
-		}
+	if _, err := sumOutputs("output", tx.TxOut); err != nil {
+		return nil, err
 	}
 	return tx, nil
 }

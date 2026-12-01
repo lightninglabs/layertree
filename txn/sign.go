@@ -157,9 +157,10 @@ func SighashScript(tx *wire.MsgTx, inputIndex int,
 }
 
 // checkPrevOuts reports whether every input has a distinct outpoint and a
-// valid previous output.
+// valid previous output, and whether their total is one consensus allows.
 func checkPrevOuts(tx *wire.MsgTx, prevOuts map[wire.OutPoint]*wire.TxOut) error {
 	seen := make(map[wire.OutPoint]bool, len(tx.TxIn))
+	spent := make([]*wire.TxOut, 0, len(tx.TxIn))
 	for i, in := range tx.TxIn {
 		if seen[in.PreviousOutPoint] {
 			return fmt.Errorf("txn: duplicate input outpoint %v",
@@ -171,11 +172,10 @@ func checkPrevOuts(tx *wire.MsgTx, prevOuts map[wire.OutPoint]*wire.TxOut) error
 			return fmt.Errorf("txn: no prevout for input %d (%v)",
 				i, in.PreviousOutPoint)
 		}
-		if err := checkAmount("input", po.Value); err != nil {
-			return err
-		}
+		spent = append(spent, po)
 	}
-	return nil
+	_, err := sumOutputs("input", spent)
+	return err
 }
 
 // SignSchnorr produces the 64-byte BIP-340 signature over sighash. With

@@ -332,15 +332,20 @@ func TestBuilderRejectsDuplicateOutPointsAndInvalidAmounts(t *testing.T) {
 		t.Fatal("BuildExit accepted ExtraOutput > MaxMoney")
 	}
 
-	// 12b positive boundary: ExtraInput and ExtraOutput at MaxMoney.
-	spMax, nextMax, err := BuildExit(w.st, []ExitStep{{Pos: sBob}}, &TxOpts{
-		Inputs: []ExtraInput{{
-			OutPoint: prevOutPoint(1),
-			Sequence: TreeSequence,
-			PrevOut:  wire.NewTxOut(MaxMoney, p2wpkh(t)),
-		}},
-		Outputs: []*wire.TxOut{wire.NewTxOut(MaxMoney-1_000, p2wpkh(t))},
-	})
+	// 12b boundary: consensus caps the total as well as each value, so the
+	// largest extra input leaves room for the tree input.
+	extra := func(value int64) *TxOpts {
+		return &TxOpts{
+			Inputs:  w.fee(value),
+			Outputs: []*wire.TxOut{wire.NewTxOut(value-1_000, p2wpkh(t))},
+		}
+	}
+	_, _, err = BuildExit(w.st, []ExitStep{{Pos: sBob}}, extra(MaxMoney))
+	if err == nil {
+		t.Fatal("BuildExit accepted inputs that total more than MaxMoney")
+	}
+	spMax, nextMax, err := BuildExit(w.st, []ExitStep{{Pos: sBob}},
+		extra(MaxMoney-int64(w.st.Tree.Root().Sum)))
 	if err != nil {
 		t.Fatalf("BuildExit at MaxMoney boundary rejected: %v", err)
 	}
