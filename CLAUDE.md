@@ -128,6 +128,26 @@ them. The paper's Figure 3 coordinates are literal numbers, not generated.
 **Changing Appendix C**: keep the "rules that bind the tree layer" list in
 spec 9.8 in sync, and check C.10 (which items the base spec has adopted).
 
+**Updating the changelog**: every major update adds to `CHANGELOG.md` in
+the same pull request. That means any version bump of the spec or
+Appendix C, security fix, change to a script or message format, breaking
+Go API change, or new suite, model or tier.
+
+1. Put the entry under its spec version, newest first, with the Appendix C
+   version beside it. Add to the newest section while that version is
+   unreleased (not yet on `main`). After that, the next version starts a
+   new section. Don't rewrite a released section except to correct an
+   error.
+2. Use the headings of the newest section that apply: *Incompatible
+   changes*, *Security fixes*, *Specification*, *Verification* and *Known
+   limits*. Add one only if none of them fits.
+3. Say what changed, who it affects, and what they have to do, and link
+   the issue. For a security fix, say what the bug allowed. Say where a
+   rule is not enforced by code, and don't claim more than the checks show.
+4. Publish a vulnerability's entry only together with its fix.
+5. The changelog says what changed. The reasons stay in `design/status.md`
+   (the decision log) and `design/review.md` (findings).
+
 ## Gotchas that cost time before
 
 * **Go toolchain**: always `GOTOOLCHAIN=local`. `go mod tidy` will try to
