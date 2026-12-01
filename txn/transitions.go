@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math/bits"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/txscript"
@@ -38,6 +39,31 @@ type TreeState struct {
 	OutPoint wire.OutPoint
 }
 
+// checkTreeDepth ensures a tree has a valid depth in [1, MaxTreeDepth].
+func checkTreeDepth(tr *tree.Tree) error {
+	if tr == nil || tr.Depth < 1 || tr.Depth > MaxTreeDepth {
+		depth := 0
+		if tr != nil {
+			depth = tr.Depth
+		}
+		return fmt.Errorf("txn: tree depth %d out of range [1, %d]",
+			depth, MaxTreeDepth)
+	}
+	return nil
+}
+
+// posInRange reports whether pos is a valid leaf position for a tree of depth
+// in [1, MaxTreeDepth], avoiding 1 << 64 overflow at D = 64.
+func posInRange(depth int, pos uint64) bool {
+	if depth < 1 || depth > MaxTreeDepth {
+		return false
+	}
+	if depth == MaxTreeDepth {
+		return true
+	}
+	return pos < uint64(1)<<uint(depth)
+}
+
 // NewTreeState returns the state of the tree output at outPoint holding tr,
 // created with opts: the taptree is compiled from opts at the tree's depth
 // in the tier opts belongs to, so its m is opts.TapTreeRoot(depth) and the
@@ -46,6 +72,9 @@ type TreeState struct {
 func NewTreeState(tr *tree.Tree, opts Options, outPoint wire.OutPoint) (
 	*TreeState, error) {
 
+	if err := checkTreeDepth(tr); err != nil {
+		return nil, err
+	}
 	tt, err := NewOptionsTapTree(tr.Depth, opts)
 	if err != nil {
 		return nil, err
@@ -171,7 +200,22 @@ func finishFramed(st *TreeState, r rules, next *tree.Tree, name string,
 	if opts == nil {
 		opts = &TxOpts{}
 	}
+	if err := checkTreeDepth(st.Tree); err != nil {
+		return nil, err
+	}
+	if err := checkTreeDepth(next); err != nil {
+		return nil, err
+	}
+	oldRoot := st.Tree.Root()
+	if oldRoot.Sum > uint64(MaxMoney) {
+		return nil, fmt.Errorf("txn: tree input sum %d exceeds %d",
+			oldRoot.Sum, MaxMoney)
+	}
 	newRoot := next.Root()
+	if newRoot.Sum > uint64(MaxMoney) {
+		return nil, fmt.Errorf("txn: new tree sum %d exceeds %d",
+			newRoot.Sum, MaxMoney)
+	}
 	terminal := newRoot == tree.EmptyNode(next.Depth)
 	switch {
 	case terminal && r.tier == Min:
@@ -188,7 +232,13 @@ func finishFramed(st *TreeState, r rules, next *tree.Tree, name string,
 		return nil, err
 	}
 
-	in := st.input(r)
+	in := TreeInput{
+		OutPoint:   st.OutPoint,
+		Amount:     int64(oldRoot.Sum),
+		RootHash:   oldRoot.Hash,
+		MerkleRoot: st.TapTree.Root(),
+		Tier:       r.tier,
+	}
 	b := &Builder{
 		LockTime:     opts.LockTime,
 		Tree:         in,
@@ -210,12 +260,27 @@ func finishFramed(st *TreeState, r rules, next *tree.Tree, name string,
 
 	// The covenant only fixes output 0 and the payouts; whatever value
 	// they need beyond the tree input has to come from the other inputs.
-	var inSum, outSum int64
+	var inSum, outSum uint64
 	for _, txIn := range tx.TxIn {
-		inSum += prevOuts[txIn.PreviousOutPoint].Value
+		po := prevOuts[txIn.PreviousOutPoint]
+		if err := checkAmount("input", po.Value); err != nil {
+			return nil, err
+		}
+		var carry uint64
+		inSum, carry = bits.Add64(inSum, uint64(po.Value), 0)
+		if carry != 0 {
+			return nil, errors.New("txn: input sum overflows 2^64")
+		}
 	}
 	for _, txOut := range tx.TxOut {
-		outSum += txOut.Value
+		if err := checkAmount("output", txOut.Value); err != nil {
+			return nil, err
+		}
+		var carry uint64
+		outSum, carry = bits.Add64(outSum, uint64(txOut.Value), 0)
+		if carry != 0 {
+			return nil, errors.New("txn: output sum overflows 2^64")
+		}
 	}
 	if outSum > inSum {
 		return nil, fmt.Errorf("txn: outputs (%d) exceed inputs (%d)",
@@ -305,6 +370,9 @@ func BuildExit(st *TreeState, steps []ExitStep, opts *TxOpts) (*Spend,
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkTreeDepth(st.Tree); err != nil {
+		return nil, nil, err
+	}
 	if len(steps) == 0 {
 		return nil, nil, errors.New("txn: EXIT_K needs at least one step")
 	}
@@ -324,10 +392,17 @@ func BuildExit(st *TreeState, steps []ExitStep, opts *TxOpts) (*Spend,
 	payouts := make([]Payout, len(steps))
 	keys := make([][32]byte, len(steps))
 	for i, step := range steps {
+		if !posInRange(cur.Depth, step.Pos) {
+			return nil, nil, fmt.Errorf("txn: exit step %d: position "+
+				"%d outside a tree of depth %d", i+1, step.Pos, cur.Depth)
+		}
 		leaf := cur.Leaves[step.Pos]
 		if leaf == nil {
 			return nil, nil, fmt.Errorf("txn: exit step %d: no "+
 				"leaf at position %d", i+1, step.Pos)
+		}
+		if err := st.checkPos(r, step.Pos, leaf); err != nil {
+			return nil, nil, fmt.Errorf("txn: exit step %d: %w", i+1, err)
 		}
 		if step.Fee < 0 || uint64(step.Fee) > leaf.Amount {
 			return nil, nil, fmt.Errorf("txn: exit step %d: fee "+
@@ -448,11 +523,14 @@ func BuildJoin(st *TreeState, height int, index uint64,
 		return nil, nil, err
 	}
 	cur := st.Tree
+	if err := checkTreeDepth(cur); err != nil {
+		return nil, nil, err
+	}
 	switch {
 	case height < 0 || height > cur.Depth:
 		return nil, nil, fmt.Errorf("txn: join height %d out of range",
 			height)
-	case index >= uint64(1)<<uint(cur.Depth-height):
+	case cur.Depth-height < 64 && index >= uint64(1)<<uint(cur.Depth-height):
 		return nil, nil, fmt.Errorf("txn: join index %d out of range",
 			index)
 	case len(leaves) == 0:
@@ -466,10 +544,14 @@ func BuildJoin(st *TreeState, height int, index uint64,
 			"empty", height, index)
 	}
 
+	var base uint64
+	if height < 64 {
+		base = index << uint(height)
+	}
 	next := cur.Clone()
 	var leaf *tree.Leaf
 	for off, l := range leaves {
-		if off >= uint64(1)<<uint(height) {
+		if height < 64 && off >= uint64(1)<<uint(height) {
 			return nil, nil, fmt.Errorf("txn: offset %d outside a "+
 				"subtree of height %d", off, height)
 		}
@@ -477,7 +559,7 @@ func BuildJoin(st *TreeState, height int, index uint64,
 			return nil, nil, fmt.Errorf("txn: leaf at offset %d: %w",
 				off, err)
 		}
-		next.Leaves[index<<uint(height)+off] = l
+		next.Leaves[base+off] = l
 		leaf = l
 	}
 	if err := st.checkPos(r, index, leaf); err != nil {
@@ -491,7 +573,7 @@ func BuildJoin(st *TreeState, height int, index uint64,
 	node := next.Subtree(height, index)
 	body := r.inputPad(uint64(in.Amount))
 	body = append(body, r.levels(
-		cur.Path(index<<uint(height), height), height,
+		cur.Path(base, height), height,
 		tree.EmptyNode(height), node,
 	)...)
 	if r.sparse {
@@ -520,6 +602,9 @@ func BuildJoinK(st *TreeState, joins []PlacedLeaf, opts *TxOpts) (*Spend,
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkTreeDepth(st.Tree); err != nil {
+		return nil, nil, err
+	}
 	if len(joins) == 0 {
 		return nil, nil, errors.New("txn: JOINK_K needs a leaf")
 	}
@@ -529,7 +614,7 @@ func BuildJoinK(st *TreeState, joins []PlacedLeaf, opts *TxOpts) (*Spend,
 	in := st.input(r)
 	next := st.Tree.Clone()
 	for i, j := range joins {
-		if j.Pos >= uint64(1)<<uint(next.Depth) {
+		if !posInRange(next.Depth, j.Pos) {
 			return nil, nil, fmt.Errorf("txn: join %d: position "+
 				"%d out of range", i+1, j.Pos)
 		}
@@ -615,15 +700,31 @@ func buildUpdate(st *TreeState, pos uint64, newLeaf *tree.Leaf,
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkTreeDepth(st.Tree); err != nil {
+		return nil, nil, err
+	}
+	if !posInRange(st.Tree.Depth, pos) {
+		return nil, nil, fmt.Errorf("txn: position %d outside a tree "+
+			"of depth %d", pos, st.Tree.Depth)
+	}
 	old := st.Tree.Leaves[pos]
 	if old == nil {
 		return nil, nil, fmt.Errorf("txn: no leaf at position %d", pos)
+	}
+	if err := st.checkPos(r, pos, old); err != nil {
+		return nil, nil, err
 	}
 	if err := newLeaf.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("txn: new leaf: %w", err)
 	}
 	if err := st.checkPos(r, pos, newLeaf); err != nil {
 		return nil, nil, err
+	}
+	if r.merge && !r.reclaimable(old) && old.Seq != r.tier.SeqFinal() &&
+		newLeaf.Amount < old.Amount && newLeaf.Seq <= old.Seq {
+
+		return nil, nil, errors.New("txn: decreasing a leaf on a " +
+			"merge-capable tree must advance seq (spec 7.5.4, 9.5)")
 	}
 	next := st.Tree.Clone()
 	next.Leaves[pos] = newLeaf
@@ -824,6 +925,13 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkTreeDepth(st.Tree); err != nil {
+		return nil, nil, err
+	}
+	if !posInRange(st.Tree.Depth, srcPos) {
+		return nil, nil, fmt.Errorf("txn: source position %d is outside "+
+			"a tree of depth %d", srcPos, st.Tree.Depth)
+	}
 	src := st.Tree.Leaves[srcPos]
 	dustMin := st.Options.DustFloor()
 	switch {
@@ -856,9 +964,12 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 		return nil, nil, fmt.Errorf("txn: the carve leaves a residual of "+
 			"%d, below DUST_MIN %d (spec 7.5 rule 6)",
 			src.Amount-claim.Amount, dustMin)
-	case claimPos >= uint64(1)<<uint(st.Tree.Depth):
+	case !posInRange(st.Tree.Depth, claimPos):
 		return nil, nil, fmt.Errorf("txn: claim position %d is outside "+
 			"a tree of depth %d", claimPos, st.Tree.Depth)
+	}
+	if err := st.checkPos(r, srcPos, src); err != nil {
+		return nil, nil, err
 	}
 	if err := claim.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("txn: claim leaf: %w", err)

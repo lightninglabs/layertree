@@ -3,6 +3,7 @@ package txn
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
@@ -19,6 +20,22 @@ const TreeSequence uint32 = 0xfffffffd
 
 // DefaultTxVersion is the version LayerTree transition transactions use.
 const DefaultTxVersion int32 = 2
+
+// MaxMoney is Bitcoin's consensus cap on a transaction output or input value
+// (21,000,000 BTC in satoshis).
+const MaxMoney int64 = 21_000_000 * 100_000_000
+
+// MaxTreeDepth is the largest tree depth uint64 leaf positions can address
+// (spec 5.4).
+const MaxTreeDepth = 64
+
+func checkAmount(kind string, val int64) error {
+	if val < 0 || val > MaxMoney {
+		return fmt.Errorf("txn: %s amount %d out of range [0, %d]",
+			kind, val, MaxMoney)
+	}
+	return nil
+}
 
 // TreeInput identifies the tree output being spent: its outpoint, its amount
 // (which equals the sum of the root it commits to, spec 6.3), the state it
@@ -147,18 +164,40 @@ func (b *Builder) NewTreeOut() (*wire.TxOut, error) {
 // Tx assembles the unsigned transaction. Witnesses are attached afterwards
 // with TapscriptSpend.
 func (b *Builder) Tx() (*wire.MsgTx, error) {
-	if b.Terminal == nil && b.NewAmount < 0 {
-		return nil, errors.New("txn: negative tree output amount")
+	if err := checkAmount("tree input", b.Tree.Amount); err != nil {
+		return nil, err
 	}
+	if b.Terminal == nil {
+		if err := checkAmount("tree output", b.NewAmount); err != nil {
+			return nil, err
+		}
+	} else if err := checkAmount("terminal output", b.Terminal.Value); err != nil {
+		return nil, err
+	}
+
 	tx := wire.NewMsgTx(b.version())
 	tx.LockTime = b.LockTime
 
-	// Input 0 is always the tree output (spec 7.1 rule 1).
+	// Input 0 is always the tree output (spec 7.1 rule 1). Every input
+	// outpoint must be distinct so ExtraInputs cannot collide with the
+	// tree input or double-spend one another.
+	seen := make(map[wire.OutPoint]bool, 1+len(b.ExtraInputs))
+	seen[b.Tree.OutPoint] = true
 	tx.AddTxIn(&wire.TxIn{
 		PreviousOutPoint: b.Tree.OutPoint,
 		Sequence:         TreeSequence,
 	})
 	for _, in := range b.ExtraInputs {
+		if seen[in.OutPoint] {
+			return nil, fmt.Errorf("txn: duplicate input outpoint %v",
+				in.OutPoint)
+		}
+		seen[in.OutPoint] = true
+		if in.PrevOut != nil {
+			if err := checkAmount("extra input", in.PrevOut.Value); err != nil {
+				return nil, err
+			}
+		}
 		tx.AddTxIn(&wire.TxIn{
 			PreviousOutPoint: in.OutPoint,
 			Sequence:         in.Sequence,
@@ -178,10 +217,28 @@ func (b *Builder) Tx() (*wire.MsgTx, error) {
 	}
 	tx.AddTxOut(treeOut)
 	for i := range b.Payouts {
+		if err := checkAmount("payout", b.Payouts[i].Amount); err != nil {
+			return nil, err
+		}
 		tx.AddTxOut(b.Payouts[i].TxOut())
 	}
 	for _, out := range b.ExtraOutputs {
+		if out == nil {
+			return nil, errors.New("txn: nil extra output")
+		}
+		if err := checkAmount("extra output", out.Value); err != nil {
+			return nil, err
+		}
 		tx.AddTxOut(out)
+	}
+
+	var outSum uint64
+	for _, out := range tx.TxOut {
+		var carry uint64
+		outSum, carry = bits.Add64(outSum, uint64(out.Value), 0)
+		if carry != 0 {
+			return nil, errors.New("txn: output sum overflows 2^64")
+		}
 	}
 	return tx, nil
 }
@@ -189,15 +246,25 @@ func (b *Builder) Tx() (*wire.MsgTx, error) {
 // PrevOuts returns the previous output of every input, as the BIP-341
 // signature hash requires.
 func (b *Builder) PrevOuts() (map[wire.OutPoint]*wire.TxOut, error) {
+	if err := checkAmount("tree input", b.Tree.Amount); err != nil {
+		return nil, err
+	}
 	treeOut, err := b.Tree.TxOut()
 	if err != nil {
 		return nil, err
 	}
 	prevOuts := map[wire.OutPoint]*wire.TxOut{b.Tree.OutPoint: treeOut}
 	for _, in := range b.ExtraInputs {
+		if _, dup := prevOuts[in.OutPoint]; dup {
+			return nil, fmt.Errorf("txn: duplicate input outpoint %v",
+				in.OutPoint)
+		}
 		if in.PrevOut == nil {
 			return nil, fmt.Errorf("txn: input %v has no prevout",
 				in.OutPoint)
+		}
+		if err := checkAmount("extra input", in.PrevOut.Value); err != nil {
+			return nil, err
 		}
 		prevOuts[in.OutPoint] = in.PrevOut
 	}

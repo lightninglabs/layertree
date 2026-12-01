@@ -156,12 +156,23 @@ func SighashScript(tx *wire.MsgTx, inputIndex int,
 	return Sighash(tx, inputIndex, prevOuts, TapleafHash(script, leafVersion))
 }
 
-// checkPrevOuts reports whether every input has a previous output.
+// checkPrevOuts reports whether every input has a distinct outpoint and a
+// valid previous output.
 func checkPrevOuts(tx *wire.MsgTx, prevOuts map[wire.OutPoint]*wire.TxOut) error {
+	seen := make(map[wire.OutPoint]bool, len(tx.TxIn))
 	for i, in := range tx.TxIn {
-		if prevOuts[in.PreviousOutPoint] == nil {
+		if seen[in.PreviousOutPoint] {
+			return fmt.Errorf("txn: duplicate input outpoint %v",
+				in.PreviousOutPoint)
+		}
+		seen[in.PreviousOutPoint] = true
+		po := prevOuts[in.PreviousOutPoint]
+		if po == nil {
 			return fmt.Errorf("txn: no prevout for input %d (%v)",
 				i, in.PreviousOutPoint)
+		}
+		if err := checkAmount("input", po.Value); err != nil {
+			return err
 		}
 	}
 	return nil

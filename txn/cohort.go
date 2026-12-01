@@ -87,15 +87,23 @@ func (r rules) amountOnlyElement(amount uint64) [][]byte {
 	return append(r.paddedSum(amount), []byte{0x03})
 }
 
+// maxCohortEnumHeight bounds EVICT_SUBTREE_h and REWRITE_h, which enumerate
+// all 2^h positions on the witness stack.
+const maxCohortEnumHeight = 20
+
 // checkSubtree validates the (height, index) of a dense cohort transition
-// against the tree.
+// against the tree. Every cohort script requires height >= 1 (spec 7.7, 7.9,
+// 7.10).
 func (st *TreeState) checkSubtree(r rules, name string, height int,
 	index uint64, maxHeight int) error {
 
+	if err := checkTreeDepth(st.Tree); err != nil {
+		return err
+	}
 	switch {
 	case r.sparse:
 		return fmt.Errorf("txn: %s is a dense profile script", name)
-	case height < 0 || height > maxHeight:
+	case height < 1 || height > maxHeight:
 		return fmt.Errorf("txn: %s height %d out of range", name, height)
 	case index >= uint64(1)<<uint(st.Tree.Depth-height):
 		return fmt.Errorf("txn: %s index %d out of range", name, index)
@@ -119,6 +127,10 @@ func BuildEvictSubtree(st *TreeState, height int, index uint64,
 	name := fmt.Sprintf("EVICT_SUBTREE_%d", height)
 	if err := st.checkSubtree(r, name, height, index, st.Tree.Depth); err != nil {
 		return nil, nil, err
+	}
+	if height > maxCohortEnumHeight {
+		return nil, nil, fmt.Errorf("txn: %s height %d exceeds "+
+			"witness enumeration cap %d", name, height, maxCohortEnumHeight)
 	}
 	var lockTime uint32
 	if opts != nil {
@@ -231,6 +243,10 @@ func BuildRewrite(st *TreeState, height int, index uint64,
 	if err := st.checkSubtree(r, name, height, index, st.Tree.Depth); err != nil {
 		return nil, nil, err
 	}
+	if height > maxCohortEnumHeight {
+		return nil, nil, fmt.Errorf("txn: %s height %d exceeds "+
+			"witness enumeration cap %d", name, height, maxCohortEnumHeight)
+	}
 	if reclaim {
 		if err := r.pendingLayout(name); err != nil {
 			return nil, nil, err
@@ -279,6 +295,14 @@ func BuildRewrite(st *TreeState, height int, index uint64,
 			if err := new.Validate(); err != nil {
 				return nil, nil, fmt.Errorf("txn: position %d: %w", pos, err)
 			}
+			if r.merge && old != nil && !r.reclaimable(old) &&
+				old.Seq != r.tier.SeqFinal() &&
+				new.Amount < old.Amount && new.Seq <= old.Seq {
+
+				return nil, nil, fmt.Errorf("txn: position %d: "+
+					"decreasing a leaf on a merge-capable tree "+
+					"must advance seq (spec 7.5.4, 9.5)", pos)
+			}
 			next.Leaves[pos] = new
 		} else {
 			delete(next.Leaves, pos)
@@ -311,13 +335,17 @@ func BuildRewrite(st *TreeState, height int, index uint64,
 		}
 		// The cheapest new element that says the same: the marker for an
 		// unchanged leaf, the amount alone when only the amount differs
-		// from the old leaf, the whole leaf otherwise.
+		// from the old leaf (never used for a decrease of a merge-target
+		// leaf on a merge-capable tree), the whole leaf otherwise.
 		switch {
 		case old != nil && new != nil &&
 			bytes.Equal(old.Serialize(), new.Serialize()):
 
 			block = append(block, r.rewriteMarker())
-		case amountOnlyChange(old, new):
+		case amountOnlyChange(old, new) &&
+			(!r.merge || new.Amount > old.Amount ||
+				r.reclaimable(old) || old.Seq == r.tier.SeqFinal()):
+
 			block = append(block, r.amountOnlyElement(new.Amount)...)
 		default:
 			block = append(block, r.slot(new, false)...)
@@ -412,10 +440,11 @@ func BuildDetach(st *TreeState, height int, index uint64, opts *TxOpts) (*Spend,
 	}
 
 	base := index << uint(height)
+	hi := base | ((uint64(1) << uint(height)) - 1)
 	host := cur.Clone()
 	child := tree.New(height)
 	for pos, leaf := range cur.Leaves {
-		if pos >= base && pos < base+uint64(1)<<uint(height) {
+		if pos >= base && pos <= hi {
 			delete(host.Leaves, pos)
 			child.Leaves[pos-base] = leaf
 		}

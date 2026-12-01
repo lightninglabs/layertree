@@ -156,11 +156,14 @@ func BuildMerge(st *TreeState, srcPos, tgtPos, x uint64, voucherSig []byte,
 		return nil, nil, err
 	}
 	cur := st.Tree
+	if err := checkTreeDepth(cur); err != nil {
+		return nil, nil, err
+	}
 	src, tgt := cur.Leaves[srcPos], cur.Leaves[tgtPos]
 	switch {
 	case r.sparse:
 		return nil, nil, fmt.Errorf("txn: %s is a dense profile script", name)
-	case srcPos >= uint64(1)<<uint(cur.Depth):
+	case !posInRange(cur.Depth, srcPos):
 		return nil, nil, fmt.Errorf("txn: source position %d is outside "+
 			"a tree of depth %d", srcPos, cur.Depth)
 	case tgtPos != srcPos^1:
@@ -255,6 +258,13 @@ func BuildReclaim(st *TreeState, pos uint64, opts *TxOpts) (*Spend,
 	if err := r.pendingLayout(name); err != nil {
 		return nil, nil, err
 	}
+	if err := checkTreeDepth(st.Tree); err != nil {
+		return nil, nil, err
+	}
+	if !posInRange(st.Tree.Depth, pos) {
+		return nil, nil, fmt.Errorf("txn: position %d is outside a tree "+
+			"of depth %d", pos, st.Tree.Depth)
+	}
 	leaf := st.Tree.Leaves[pos]
 	switch {
 	case r.reclaimKey == nil:
@@ -265,6 +275,9 @@ func BuildReclaim(st *TreeState, pos uint64, opts *TxOpts) (*Spend,
 	case !r.reclaimable(leaf):
 		return nil, nil, fmt.Errorf("txn: the leaf at %d is not "+
 			"reclaimable (spec 7.11 rule 1)", pos)
+	}
+	if err := st.checkPos(r, pos, leaf); err != nil {
+		return nil, nil, err
 	}
 	var lockTime uint32
 	if opts != nil {
