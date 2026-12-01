@@ -34,10 +34,11 @@ State every number here explicitly; nothing below is looked up live.
 * **Excluded.** The witness item count and per-item length prefixes, as
   in section 11. `spec/scripts/weights.md` measures them on serialised
   transactions: 10.5 vB on a FULL dense `D = 16` `EXIT_1` (1,030 vB
-  measured against 1,020 here), 10 vB in CCV, 42.5 vB in MID (1,398
-  against 1,355) and 44.75 vB in MIN (1,518 against 1,473), the `0xC0`
-  tiers carrying over 160 witness items. Every row below omits them the
-  same way.
+  measured against 1,020 here), 10 vB in CCV (919 against 909), 42.5 vB in
+  MID (1,399 against 1,356) and 44.75 vB in MIN (1,525 against 1,480), the
+  `0xC0` tiers (MID, MIN, CCV-c0) carrying over 160 witness items whose
+  `CompactSize` length prefixes add ~40-45 vB. Every row below omits them
+  the same way.
 * **Sparse rows.** The sparse witness figures in `spec/scripts/sizes.md`
   are measured on a six-leaf tree (two non-empty siblings), so the sparse
   rows labelled "six leaves" below are `N = 6` figures. The row labelled
@@ -76,8 +77,10 @@ State every number here explicitly; nothing below is looked up live.
 | FULL sparse EXIT_1, D=32 (six leaves) | 5602 | 6548 | 1637 | 1,637 | 3,274 | 8,185 | 16,370 | 40,925 | 81,850 | 163,700 | 409,250 |
 | FULL sparse EXIT_1, D=32 (2^16 members) | 6176 | 7122 | 1781 | 1,781 | 3,562 | 8,905 | 17,810 | 44,525 | 89,050 | 178,100 | 445,250 |
 | FULL sparse EXIT_1, D=64 (six leaves) | 9954 | 10900 | 2725 | 2,725 | 5,450 | 13,625 | 27,250 | 68,125 | 136,250 | 272,500 | 681,250 |
-| MID dense EXIT_1, D=16 | 4474 | 5420 | 1355 | 1,355 | 2,710 | 6,775 | 13,550 | 33,875 | 67,750 | 135,500 | 338,750 |
-| MIN dense EXIT_1, D=16 | 4944 | 5890 | 1473 | 1,473 | 2,946 | 7,365 | 14,730 | 36,825 | 73,650 | 147,300 | 368,250 |
+| CCV dense EXIT_1, D=16 | 2689 | 3635 | 909 | 909 | 1,818 | 4,545 | 9,090 | 22,725 | 45,450 | 90,900 | 227,250 |
+| CCV-c0 dense EXIT_1, D=16 | 4052 | 4998 | 1250 | 1,250 | 2,500 | 6,250 | 12,500 | 31,250 | 62,500 | 125,000 | 312,500 |
+| MID dense EXIT_1, D=16 | 4478 | 5424 | 1356 | 1,356 | 2,712 | 6,780 | 13,560 | 33,900 | 67,800 | 135,600 | 339,000 |
+| MIN dense EXIT_1, D=16 | 4972 | 5918 | 1480 | 1,480 | 2,960 | 7,400 | 14,800 | 37,000 | 74,000 | 148,000 | 370,000 |
 
 Illustrative USD, at 10 sat/vB and 100 sat/vB, $100,000/BTC:
 
@@ -89,13 +92,16 @@ Illustrative USD, at 10 sat/vB and 100 sat/vB, $100,000/BTC:
 | FULL sparse EXIT_1, D=32 (six leaves) | 16,370 sat | $1.64 | 163,700 sat | $16.37 |
 | FULL sparse EXIT_1, D=32 (2^16 members) | 17,810 sat | $1.78 | 178,100 sat | $17.81 |
 | FULL sparse EXIT_1, D=64 (six leaves) | 27,250 sat | $2.73 | 272,500 sat | $27.25 |
+| CCV dense EXIT_1, D=16 | 9,090 sat | $0.91 | 90,900 sat | $9.09 |
+| CCV-c0 dense EXIT_1, D=16 | 12,490 sat | $1.25 | 124,900 sat | $12.49 |
 | MID dense EXIT_1, D=16 | 13,550 sat | $1.36 | 135,500 sat | $13.55 |
-| MIN dense EXIT_1, D=16 | 14,730 sat | $1.47 | 147,300 sat | $14.73 |
+| MIN dense EXIT_1, D=16 | 14,790 sat | $1.48 | 147,900 sat | $14.79 |
 
 Reading this table: depth costs about 30 WU per level of script plus witness
 (the D=8 -> D=20 spread is only 762 -> 1,149 vbytes, +51%, over a 4,096x
 increase in tree size); one tier step costs as much as 10 to 14 levels of
-depth (MID is +33%, MIN is +44% over FULL at the same D=16); sparse costs
+depth (CCV saves 11%, CCV-c0 adds +22%, MID is +33% and MIN is +45% over
+FULL at the same D=16); sparse costs
 about 1.6-2.7x dense on the six-leaf measurement above (1.7x at D=32 and
 about 2.8x at D=64 for N = 2^16), because a sparse tree needs D=32-64 levels of proof where a
 dense tree needs 8-20.
@@ -232,25 +238,29 @@ balance, at each fee rate.
 
 ## Minimum economical leaf size
 
-Below this leaf amount the exit is a net loss (fee >= balance) or the
-payout output cannot clear the 330 sat P2TR dust limit. Exogenous: leaf
-pays out in full, fee comes from elsewhere, floor = `max(fee, dust) + 1`.
-Endogenous (FULL-tier owner exit only): fee is deducted from the payout,
-floor = `fee + dust + 1`, computed against the endogenous transaction's own
-(smaller) vbytes.
+Below this leaf amount the exit is a net loss (total fee >= balance) or the
+payout output falls below the P2TR dust floor (330 sat). Exogenous: leaf
+pays out in full and the fee comes from a separate input, so the exit-only
+floor is `max(fee + 1, dust)` and the spend-adjusted floor (adding the
+57.5 vB / 230 WU key-path input cost `spend_fee = ceil(57.5 * rate)` to
+spend the exited P2TR output later at the same rate) is
+`max(fee + spend_fee + 1, dust)`. Endogenous (FULL-tier owner exit only):
+fee is deducted from the payout, so the exit-only floor is `fee + dust` and
+the spend-adjusted floor is `fee + max(dust, spend_fee + 1)`, computed
+against the endogenous transaction's own (smaller) vbytes.
 
-**FULL D=16, exogenous**: 1,020 vbytes. **FULL D=16, endogenous**: 921 vbytes.
+**FULL D=16, exogenous (separate fee input + change)**: 1,020 vbytes. **FULL D=16, endogenous (fee from payout)**: 921 vbytes.
 
-| fee rate (sat/vB) | exo fee (sat) | min leaf, exogenous | endo fee (sat) | min leaf, endogenous |
-|---|---|---|---|---|
-| 1 | 1,020 | 1,021 | 921 | 1,252 |
-| 2 | 2,040 | 2,041 | 1,842 | 2,173 |
-| 5 | 5,100 | 5,101 | 4,605 | 4,936 |
-| 10 | 10,200 | 10,201 | 9,210 | 9,541 |
-| 25 | 25,500 | 25,501 | 23,025 | 23,356 |
-| 50 | 51,000 | 51,001 | 46,050 | 46,381 |
-| 100 | 102,000 | 102,001 | 92,100 | 92,431 |
-| 250 | 255,000 | 255,001 | 230,250 | 230,581 |
+| fee rate (sat/vB) | exo fee (sat) | min leaf, exo | min leaf, exo (+57.5 vB spend) | endo fee (sat) | min leaf, endo | min leaf, endo (+57.5 vB spend) |
+|---|---|---|---|---|---|---|
+| 1 | 1,020 | 1,021 | 1,079 | 921 | 1,251 | 1,251 |
+| 2 | 2,040 | 2,041 | 2,156 | 1,842 | 2,172 | 2,172 |
+| 5 | 5,100 | 5,101 | 5,389 | 4,605 | 4,935 | 4,935 |
+| 10 | 10,200 | 10,201 | 10,776 | 9,210 | 9,540 | 9,786 |
+| 25 | 25,500 | 25,501 | 26,939 | 23,025 | 23,355 | 24,464 |
+| 50 | 51,000 | 51,001 | 53,876 | 46,050 | 46,380 | 48,926 |
+| 100 | 102,000 | 102,001 | 107,751 | 92,100 | 92,430 | 97,851 |
+| 250 | 255,000 | 255,001 | 269,376 | 230,250 | 230,580 | 244,626 |
 
 At the fee rates operators actually see in practice (roughly 1-50 sat/vB),
 the dust limit is never the binding constraint for a D=16 exit; the fee
@@ -273,7 +283,13 @@ absolute sat cost at a given fee rate) never changes. An owner who holds no
 other coins should always prefer the endogenous form; an owner who wants a
 specific payout amount (e.g. to preserve round numbers, or because a
 counterparty expects an exact value) should use the exogenous form and
-supply the fee separately.
+supply the fee separately. Note that exact-payout trees (`EXIT_K^=`,
+`EXIT_K^t`, all CCV, MID and MIN trees, and channel-leaf trees under
+Appendix C.6.1) require exogenous fees for every unilateral exit: at a
+250 sat/vB spike, a dense `D = 16` exit plus a channel's update and
+settlement anchor children (Appendix C.5.4, ~1,681 vB in FULL or ~2,016 vB
+in MID) requires ~420,000-504,000 sat of confirmed on-chain fee reserve per
+forced close.
 
 ## Analysis
 
@@ -283,7 +299,8 @@ sat: a D=16 exit at 10 sat/vB costs 10,200 sat, 1% of a 1,020,000 sat
 (~0.01 BTC) balance. Depth barely matters (D=8 to D=20 spans 762-1,149
 vbytes, +51%, across a 4,096x range of tree size) so operators should pick
 D for their addressing needs, not to save fees. Tier matters much more:
-MID costs +33% and MIN +44% over FULL at the same D, so a chain that has
+CCV saves 11% while CCV-c0 costs +22%, MID +33% and MIN +45% over FULL at
+the same D, so a chain that has
 not activated the FULL opcode set pays a real, fixed tax on every exit
 regardless of tree size. The sparse profile costs 1.6x (D=32) to 2.7x
 (D=64) a comparable dense exit on the six-leaf measurement (1.7x to 2.8x

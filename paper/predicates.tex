@@ -78,7 +78,7 @@ There is no check on the contents of $n_i$ (spec~7.3 rule~4): a joiner verifies 
 
 \newcommand{\predClaim}{%
 \begin{predbox}{$\Phi_{\tr{CLAIM}}$ \textendash\ carves a new leaf out of a source leaf, by voucher or by the owner's signature}
-\pbpart{Witness} paths $\pi_c$ (claim) and $\pi_s$ (source) of $D$ levels; leaves $\ell_s$, $\ell_c$; an authorisation $\nu$ (the voucher signature, or under $\mathsf{split}$ the owner's transaction signature); a preimage $\rho$ under $h$; $\xi$ under $x$; $r$, $m$. The merge form has instead one path $\pi_p$ of $D - 1$ levels, the pair $(\ell_s, \ell_t)$ with the side $b$ of $\ell_s$, a level $X$, $\nu$ (and $\rho$ under $hm$).
+\pbpart{Witness} paths $\pi_c$ (claim) and $\pi_s$ (source) of $D$ levels; leaves $\ell_s$, $\ell_c$; an authorisation $\nu$ (the voucher signature, or under $\mathsf{split}$ the owner's transaction signature); a preimage $\rho$ under $h$; $\xi$ under $x$; $r$, $m$. The merge form has instead one path $\pi_p$ of $D - 1$ levels, the pair $(\ell_s, \ell_t)$ with the side $b$ of $\ell_s$, a level $Y$, $\nu$ (and $\rho$ under $hm$).
 \pbpart{Constants} $D$; $\mathsf{tree\_id}$; $\mathsf{DUST\_MIN}$; $\mathsf{SEQ\_FINAL}$; $\mathsf{RECLAIM\_KEY}$ if named. The forms $h$ (hash lock), $x$ (exit-key consent), \textsf{split} and \textsf{merge} (the merge form below) are chosen at creation and are visible in the taptree root $m$.
 \pbpart{Verification, carve forms}
 \begin{checks}
@@ -94,10 +94,10 @@ There is no check on the contents of $n_i$ (spec~7.3 rule~4): a joiner verifies 
 \pbpart{Verification, merge forms $\tr{CLAIM}^{m}$, $\tr{CLAIM}^{hm}$} check~1 of the carve form, and
 \begin{checks}
 \setcounter{chk}{8}
-\item $\Csfs{\ell_s.\ok}{\nu}{H^{m}_{\mathsf{voucher}}(\mathsf{tree\_id} \,\|\, \hat\ell_s \,\|\, \hat\ell_t \,\|\, \lesf(X))}$, with $\mathsf{SHA256}(\rho)$ appended and $|\rho| = 32$ under $hm$\gl{the voucher names an absolute level $X$ for the source's sibling}\sr{7.5.4 r1}
+\item $\Csfs{\ell_s.\ok}{\nu}{H^{m}_{\mathsf{voucher}}(\mathsf{tree\_id} \,\|\, \hat\ell_s \,\|\, \lesf(Y))}$, with $\mathsf{SHA256}(\rho)$ appended and $|\rho| = 32$ under $hm$\gl{the voucher names an absolute level $Y$ for the source and nothing of the sibling}\sr{7.5.4 r1}
 \item $\ell_t.\ok = \ell_t.\xk = \ell_s.\xk$; neither $\sq$ is $\mathsf{SEQ\_FINAL}$; $\ell_t.\ek \ne \mathsf{RECLAIM\_KEY}$ when the tree names one\gl{value moves only into a leaf the source's exit key owns and exits to}\sr{7.5.4 r2}
-\item $d = X - \ell_t.\amt \ge 1$ and $\ell_s.\amt - d \in \{0\} \cup [\mathsf{DUST\_MIN}, \infty)$\gl{replay moves nothing; the residual stays above the floor}\sr{7.5.4 r3}
-\item the pair of $\ell_s, \ell_t$ folds to $(r, S)$ along $\pi_p$; the pair with $\ell_t.\amt = X$ and $\ell_s.\amt - d$, every other field of both (the source's $\sq$ included) unchanged, folds to $(r', S)$; $\vout_0 = (S, \TreeSpk(r', m))$\gl{a merge changes no body, so it voids no voucher against its source}\sr{7.5.4 r4, r5}
+\item $d = \ell_s.\amt - Y \ge 1$ and $Y \in \{0\} \cup [\mathsf{DUST\_MIN}, \infty)$\gl{replay moves nothing, whatever the sibling holds; the source stays above the dust floor}\sr{7.5.4 r3}
+\item the pair of $\ell_s, \ell_t$ folds to $(r, S)$ along $\pi_p$; the pair with $\ell_s.\amt = Y$ ($\Emp_0$ if $Y = 0$) and $\ell_t.\amt + d$, every other field of both (the source's $\sq$ included) unchanged, folds to $(r', S)$; $\vout_0 = (S, \TreeSpk(r', m))$\gl{a merge changes no body, so it voids no voucher against its source}\sr{7.5.4 r4, r5}
 \end{checks}
 \end{predbox}
 }

@@ -4,7 +4,7 @@
 Title:    LayerTree
 Layer:    Applications (requires consensus changes listed in section 4)
 Status:   Draft
-Version:  0.15.2
+Version:  0.17.0
 Author:   Olaoluwa Osuntokun
 Created:  2026-09-17
 License:  BSD-3-Clause
@@ -367,7 +367,7 @@ Two intermediate data points are also measured: `exit_script_min` in
 `tools/layertree_scripts.py` keeps the BIP-441 numerics but drops every
 splice opcode and the EC point opcodes (`OP_TX` + `OP_TWEAKADD`), costing
 2,378 bytes at `D = 16` against 2,101; the MIN tier drops `OP_TX` as well
-and pays 3,572.
+and pays 3,668.
 
 ### 4.5 Opcode tiers
 
@@ -383,12 +383,12 @@ are interchangeable, with one numeric cap noted below.
 | Tapleaf version | `0xC2` (BIP-441) | `0xC0` | `0xC0` | `0xC2` or `0xC0` |
 | Numerics | arbitrary length, unsigned | `CScriptNum`, 4-byte operands | `CScriptNum`, 4-byte operands | as FULL (`0xC2`) or as MID (`0xC0`) |
 | Beyond BIP-342 | `OP_CAT`, `OP_SUBSTR`, `OP_LEFT`, `OP_RIGHT`, `OP_AND`, `OP_DOWNSHIFT`; `OP_TX`; `OP_CHECKSIGFROMSTACK`; `OP_EC_POINT_MUL/ADD/X_COORD` | `OP_CAT`; `OP_TX` (assumed in `0xC0`, **[A-5]**); `OP_CHECKSIGFROMSTACK`; `OP_TWEAKADD` | `OP_CAT`; `OP_TWEAKADD` | `OP_CHECKCONTRACTVERIFY` (BIP-443, **[A-6]**); `OP_TX`; with `0xC2` the BIP-441 opcodes FULL uses, with `0xC0` `OP_CAT`; `OP_CHECKSIGFROMSTACK` only for `CLAIM`/`CLAIM^h`. No EC ops, no `OP_TWEAKADD` |
-| Introspection | `OP_TX` | `OP_TX` | constructive: the script rebuilds the BIP-341 sighash message and checks a generator-key signature with `OP_CHECKSIG` (section 4.4) | `OP_TX` for amounts only; scriptPubKeys and the input's state by `OP_CHECKCONTRACTVERIFY` |
+| Introspection | `OP_TX` | `OP_TX` | constructive: the script rebuilds the BIP-341 sighash message over size-checked witness slices and checks a generator-key signature with `OP_CHECKSIG` (sections 4.4, 8.11) | `OP_TX` for the input-0 check (`SEL_CURR_INPUT`) and amounts; scriptPubKeys and the input's state by `OP_CHECKCONTRACTVERIFY` |
 | Leaf on the stack | one 116-byte element, fields by `OP_SUBSTR` | seven field elements, rejoined by `OP_CAT` under `OP_SIZE` checks | as MID | as FULL (`0xC2`) or as MID (`0xC0`) |
-| Fixed-width numbers | `2^64 OP_ADD` | `PADZ`: witness zero pad `z`, filler `w`, `z||w = 00000000`, `size(x)+size(z) = 4`; `NONNEG` (`OP_DUP OP_DUP OP_ABS OP_EQUALVERIFY`) on every witness-supplied number that enters a sum (a sibling sum, a leaf amount, a joined sum) or a comparison with a leaf field (the claim leaf's `evict_after` in the carve rule of 7.5 rule 5), since `CScriptNum` is sign-magnitude and `le32` of a value in `[2^31, 2^32)` is a negative number (10.6) | as MID | as FULL (`0xC2`) or as MID (`0xC0`) |
+| Fixed-width numbers | `2^64 OP_ADD` | `PADZ`: witness zero pad `z`, filler `w`, `z||w = 00000000`, `size(x)+size(z) = 4`; `NONNEG` (`OP_DUP OP_DUP OP_ABS OP_EQUALVERIFY`) on every witness-supplied number that enters a sum (a sibling sum, a leaf amount, a joined sum), a comparison with a leaf field (the claim leaf's `evict_after` in 7.5 rule 5), the merge level `Y` (7.5.4 rule 3), a lock-time check (`evict_after`), or `OP_1ADD` (the source leaf's `seq` in 7.5 rule 2), since `CScriptNum` is sign-magnitude and negative values, or a negative zero, otherwise pass `PADZ` (10.6) | as MID | as FULL (`0xC2`) or as MID (`0xC0`) |
 | Sum limit per tree | none (< 2^51 by leaf rule) | every sum < 2^31 sat, enforced: `NONNEG` keeps every term non-negative and `PADZ`'s four-byte bound every accumulator below 2^31 | as MID | as FULL (`0xC2`) or as MID (`0xC0`) |
 | Payout amount | owner: ≤ leaf amount; evictor: exact | exact for both | exact for both | exact for both (4.6) |
-| Sparse positions | bit `k` of `H_pos` by `OP_DOWNSHIFT`/`OP_AND`; `D ≤ 64` typical | witness `dir` bits folded into an accumulator compared with `pos_lo` (first 4 bytes of `H_pos`, supplied split as `pos_lo || pos_hi`); `nonce` chosen so `pos_lo` is a minimal positive `CScriptNum` below `2^D` (the `D`-bit accumulator is compared with all 32 bits of `pos_lo`, whose top byte is non-zero, so `25 ≤ D ≤ 31`, with `2^(31−D)` times the grinding below `D = 31`) | as MID | as FULL (`0xC2`) or as MID (`0xC0`, `25 ≤ D ≤ 31`) |
+| Sparse positions | bit `k` of `H_pos` by `OP_DOWNSHIFT`/`OP_AND`; `D ≤ 64` typical | witness `dir` bits folded into an accumulator compared with `pos_lo` (first 4 bytes of `H_pos`, supplied split as `pos_lo || pos_hi`); `nonce` chosen so `pos_lo` is a 4-byte minimal positive `CScriptNum` below `2^D`, i.e. `pos_lo` in `[2^23, 2^31)` (`h[3] & 0x80 == 0` and `(h[3] != 0 or h[2] & 0x80 != 0)`, since on `[2^23, 2^24)` the fourth byte `0x00` is the mandatory positive sign-extension byte), so `24 ≤ D ≤ 31` (`Encoding.posLo_valid_depth_iff`) | as MID | as FULL (`0xC2`) or as MID (`0xC0`, `24 ≤ D ≤ 31`) |
 | `EXIT_K^t` (tower-delegable exit, 7.2 rule 7) | yes | yes | no (needs `OP_CHECKSIGFROMSTACK`) | yes, both numerics, with `OP_CHECKSIGFROMSTACK` |
 | `CLAIM` (vouchers) | yes | yes | no (needs `OP_CHECKSIGFROMSTACK`) | yes, both numerics, with `OP_CHECKSIGFROMSTACK` |
 | `CLAIM^h` (hash-locked vouchers, 7.5.1) | yes | yes | no (no `CLAIM`) | yes, both numerics, as `CLAIM` |
@@ -401,7 +401,7 @@ are interchangeable, with one numeric cap noted below.
 | Channel leaves (Appendix C) | yes | yes (`OP_TX` + `OP_CHECKSIGFROMSTACK`) | no: rebindable signatures need `OP_TX`; MIN trees hold plain leaves only | yes, hosted: the channel scripts of C.3 live in their own outputs and need `OP_TX` + `OP_CHECKSIGFROMSTACK` there (C.7); the tree's scripts need neither, and its exact payouts are what C.6.1 asks |
 | `SEQ_FINAL` (non-claimable leaf) | `0xFFFFFFFF` | `0x7FFFFFFF` | `0x7FFFFFFF` (bars `SPLIT`) | `0xFFFFFFFF` (`0xC2`), `0x7FFFFFFF` (`0xC0`) |
 | Terminal exit (7.8) | yes | yes | no; output 0 is always the tree output | yes |
-| Transaction shape | free (input 0, outputs 0..K constrained) | free | fixed per script: two inputs, outputs `[tree', payouts…, raw extras]` | free (the tree input at any index, by CCV's current-input index; outputs 0..K constrained) |
+| Transaction shape | free (input 0, outputs 0..K constrained) | free | fixed per script: two inputs, outputs `[tree', payouts…, raw extras]` | free (input 0, outputs 0..K constrained, as FULL and MID) |
 | Spender work | none | none | grind a free field (fee input `nSequence`) until `e` ends in `0x00`: 256 hashes expected | none |
 | Reference | `tools/layertree_scripts.py` | `tools/layertree_mid.py` | `tools/layertree_min.py` | `tools/layertree_ccv.py` |
 
@@ -418,34 +418,34 @@ script / witness data:
 
 | transition | FULL D | MID D | MIN D | CCV D | FULL S (32) | MID S (31) | CCV S (32) |
 |---|---|---|---|---|---|---|---|
-| `EXIT_1` | 2,101 / 902 | 3,367 / 978 | 3,640 / 1,175 | 1,716 / 838 | 5,147 / 326 | 9,402 / 796 | 4,762 / 262 |
-| `EXIT_1^t` (7.2 rule 7) | 2,207 / 902 | 3,488 / 978 | — | 1,826 / 838 | 5,253 / 326 | 9,523 / 796 | 4,872 / 262 |
-| `JOIN_h` (`h = 2` dense, `h = 0` sparse) | 1,841 / 743 | 2,884 / 794 | — | 1,456 / 679 | 5,131 / 367 | 9,382 / 783 | 4,746 / 303 |
-| `JOINK_2` | 3,545 / 1,525 | 5,885 / 1,637 | — | 3,160 / 1,461 | 9,773 / 606 | 18,241 / 1,433 | 9,388 / 542 |
-| `UPDATE` | 2,137 / 1,080 | 3,479 / 1,156 | — | 1,760 / 1,016 | 5,347 / 547 | 9,525 / 1,002 | 4,970 / 483 |
-| `UPDATE^x` | 2,144 / 1,144 | 3,483 / 1,225 | — | 1,767 / 1,080 | 5,354 / 611 | 9,529 / 1,032 | 4,977 / 547 |
-| `CLAIM` | 3,877 / 1,690 | 6,526 / 1,840 | n/a | 3,490 / 1,626 | 9,971 / 688 | 18,596 / 1,551 | 9,584 / 419 |
-| `CLAIM^h` | 3,885 / 1,722 | 6,534 / 1,869 | n/a | 3,498 / 1,658 | 9,979 / 515 | 18,604 / 1,446 | 9,592 / 451 |
-| `SPLIT` | 3,765 / 1,674 | 6,371 / 1,821 | 6,655 / 2,018 | 3,378 / 1,610 | 9,859 / 483 | 18,441 / 1,420 | 9,472 / 419 |
-| `EVICT_SUBTREE_2` (3 of 4 swept) | 2,709 / 1,051 | 4,169 / 1,157 | — | 2,340 / 987 | — | — | — |
-| `EVICT_SUBTREE_4` (13 of 16 swept) | 5,281 / 2,129 | 7,977 / 2,417 | — | 4,960 / 2,065 | — | — | — |
-| `EVICT_SUBTREE_6` (51 of 64 swept) | 16,097 / 6,455 | 24,169 / 7,461 | — | 15,968 / 6,391 | — | — | — |
-| `CLAIM^x` | 3,884 / 1,754 | 6,530 / 1,901 | n/a | 3,497 / 1,690 | 9,978 / 547 | 18,600 / 1,483 | 9,591 / 483 |
-| `REWRITE_4` (16 positions, mixed) | 5,784 / 4,099 | 11,556 / 4,436 | — | 5,471 / 4,035 | n/a | n/a | n/a |
-| `DETACH_8` | 1,548 / 497 | 2,174 / 534 | — | 973 / 433 | n/a | n/a | n/a |
+| `EXIT_1` | 2,101 / 902 | 3,371 / 978 | 3,668 / 1,175 | 1,722 / 838 | 5,147 / 326 | 9,406 / 796 | 4,768 / 262 |
+| `EXIT_1^t` (7.2 rule 7) | 2,207 / 902 | 3,492 / 978 | — | 1,832 / 838 | 5,253 / 326 | 9,527 / 796 | 4,878 / 262 |
+| `JOIN_h` (`h = 2` dense, `h = 0` sparse) | 1,841 / 743 | 2,884 / 794 | — | 1,462 / 679 | 5,131 / 367 | 9,382 / 783 | 4,752 / 303 |
+| `JOINK_2` | 3,545 / 1,525 | 5,885 / 1,637 | — | 3,166 / 1,461 | 9,773 / 606 | 18,241 / 1,433 | 9,394 / 542 |
+| `UPDATE` | 2,137 / 1,080 | 3,479 / 1,156 | — | 1,766 / 1,016 | 5,347 / 547 | 9,525 / 1,002 | 4,976 / 483 |
+| `UPDATE^x` | 2,144 / 1,144 | 3,483 / 1,225 | — | 1,773 / 1,080 | 5,354 / 611 | 9,529 / 1,032 | 4,983 / 547 |
+| `CLAIM` | 3,877 / 1,690 | 6,530 / 1,840 | n/a | 3,496 / 1,626 | 9,971 / 688 | 18,600 / 1,551 | 9,590 / 419 |
+| `CLAIM^h` | 3,885 / 1,722 | 6,538 / 1,869 | n/a | 3,504 / 1,658 | 9,979 / 515 | 18,608 / 1,446 | 9,598 / 451 |
+| `SPLIT` | 3,765 / 1,674 | 6,375 / 1,821 | 6,683 / 2,018 | 3,384 / 1,610 | 9,859 / 483 | 18,445 / 1,420 | 9,478 / 419 |
+| `EVICT_SUBTREE_2` (3 of 4 swept) | 2,709 / 1,051 | 4,185 / 1,157 | — | 2,346 / 987 | — | — | — |
+| `EVICT_SUBTREE_4` (13 of 16 swept) | 5,281 / 2,129 | 8,041 / 2,417 | — | 4,966 / 2,065 | — | — | — |
+| `EVICT_SUBTREE_6` (51 of 64 swept) | 16,097 / 6,455 | 24,425 / 7,461 | — | 15,974 / 6,391 | — | — | — |
+| `CLAIM^x` | 3,884 / 1,754 | 6,534 / 1,901 | n/a | 3,503 / 1,690 | 9,978 / 547 | 18,604 / 1,483 | 9,597 / 483 |
+| `REWRITE_4` (16 positions, mixed) | 5,784 / 4,099 | 11,556 / 4,436 | — | 5,477 / 4,035 | n/a | n/a | n/a |
+| `DETACH_8` | 1,548 / 497 | 2,174 / 534 | — | 979 / 433 | n/a | n/a | n/a |
 
 The same transitions under the CCV tier's `0xC0` numerics (the MID
 encoding: seven-element leaves, `PADZ`, `NONNEG`): dense `D = 16`: `EXIT_1`
-3,002 / 914, `JOIN_2` 2,516 / 730, `UPDATE` 3,119 / 1,092, `UPDATE^x`
-3,123 / 1,156, `CLAIM` 6,156 / 1,773, `CLAIM^h` 6,164 / 1,805, `CLAIM^x`
-6,160 / 1,837, `CLAIM^hx` 6,168 / 1,869, `SPLIT`
-6,001 / 1,757, `EVICT_SUBTREE_2/4/6` 3,817 / 1,093, 7,673 / 2,353 and
-24,057 / 7,397, `REWRITE_4` (16 positions, mixed) 11,260 / 4,372,
-`DETACH_8` 1,628 / 470; sparse `D = 31`: `EXIT_1` 9,037 / 732, `JOIN_0`
-9,014 / 719, `UPDATE` 9,165 / 905, `UPDATE^x` 9,169 / 969, `CLAIM`
-18,226 / 1,350, `CLAIM^h` 18,234 / 1,382, `CLAIM^x` 18,230 / 1,419,
-`CLAIM^hx` 18,238 / 1,451, `SPLIT` 18,071 / 1,356. The CCV call saves about 360 bytes of script
-over MID at either profile (MID `EXIT_1` at `D = 16`: 3,367 / 978),
+3,009 / 914, `JOIN_2` 2,519 / 730, `UPDATE` 3,122 / 1,092, `UPDATE^x`
+3,126 / 1,156, `CLAIM` 6,163 / 1,773, `CLAIM^h` 6,171 / 1,805, `CLAIM^x`
+6,167 / 1,837, `CLAIM^hx` 6,175 / 1,869, `SPLIT`
+6,008 / 1,757, `EVICT_SUBTREE_2/4/6` 3,836 / 1,093, 7,740 / 2,353 and
+24,316 / 7,397, `REWRITE_4` (16 positions, mixed) 11,263 / 4,372,
+`DETACH_8` 1,631 / 470; sparse `D = 31`: `EXIT_1` 9,044 / 732, `JOIN_0`
+9,017 / 719, `UPDATE` 9,168 / 905, `UPDATE^x` 9,172 / 969, `CLAIM`
+18,233 / 1,350, `CLAIM^h` 18,241 / 1,382, `CLAIM^x` 18,237 / 1,419,
+`CLAIM^hx` 18,245 / 1,451, `SPLIT` 18,078 / 1,356. The CCV call saves about 360 bytes of script
+over MID at either profile (MID `EXIT_1` at `D = 16`: 3,371 / 978),
 because the `TREE_SPK_MIN` recomputation and the spk introspection read
 drop out.
 
@@ -457,10 +457,10 @@ tag prefix, the `108 OP_RIGHT` that takes the leaf's body, the message
 assembly and the key pick) and 121 under `0xC0`, where the leaf body is
 rejoined from its six field elements after `amt8` first. At `D = 16`
 (dense) that is 2,207 bytes in FULL beside `EXIT_1` at 2,101 and
-`EXIT_1^=` at 2,097, 3,488 in MID beside 3,367 (MID exits are exact
-already), 1,826 in CCV beside 1,716 and 3,123 under the CCV tier's `0xC0`
-numerics beside 3,002; sparse, 5,253 in FULL (`D = 32`), 9,523 in MID
-(`D = 31`), 4,872 in CCV (`D = 32`) and 9,158 under CCV `0xC0` (`D = 31`).
+`EXIT_1^=` at 2,097, 3,492 in MID beside 3,371 (MID exits are exact
+already), 1,832 in CCV beside 1,722 and 3,130 under the CCV tier's `0xC0`
+numerics beside 3,009; sparse, 5,253 in FULL (`D = 32`), 9,527 in MID
+(`D = 31`), 4,878 in CCV (`D = 32`) and 9,165 under CCV `0xC0` (`D = 31`).
 The witness is unchanged: the authorisation occupies the signature's
 element. Every tier that has `OP_CHECKSIGFROMSTACK` carries the variant in
 both profiles; MIN cannot.
@@ -483,8 +483,8 @@ floor of 7.5 rule 6 a further 15 and 14 (8.6). The exit-key consent of
 and 4 under `0xC0` in every tier that has `CLAIM`, as `UPDATE^x` over
 `UPDATE` in each (one pick of the source leaf's exit key and one
 `OP_CHECKSIGVERIFY`, 8.6.3), plus the 64-byte signature in the witness:
-at `D = 16` (dense) `CLAIM^x` measures 6,530 beside `CLAIM` at 6,526 in
-MID, 3,497 beside 3,490 in CCV and 6,160 beside 6,156 under the CCV
+at `D = 16` (dense) `CLAIM^x` measures 6,534 beside `CLAIM` at 6,530 in
+MID, 3,503 beside 3,496 in CCV and 6,167 beside 6,163 under the CCV
 tier's `0xC0` numerics.
 
 The MID `EVICT_SUBTREE_h` (8.7) carries each occupied position as
@@ -518,17 +518,17 @@ that is a mass exit of at most 47 leaves or a rewrite of at most 24 changed
 positions. A full 64-leaf cohort is rewritten as two `REWRITE_5` spends.
 Under the CCV tier's `0xC0` numerics (4.6) the witness is one element
 shorter than MID's (no `r`, no `m`, but the output-0 mode flag of 4.6
-below the pads) and no prologue runs, so the bound at `h = 6` is
+below the pads) and `PROLOGUE_CCV` leaves nothing on the stack, so the bound at `h = 6` is
 `10(p_o + p_n − u) − 7a + s ≤ 524` (a mass exit of at most 47 leaves, or
 24 changed positions) and `h ≤ 5` fits at any occupancy (965 at the peak
 of the full 32-position rewrite, 961 elements before the pre-pass); `h = 6` at any full occupancy is rejected
 by the limit, as the suite checks.
 
 The MID premium over FULL is about 60% of script for the dense profile and
-83% for the sparse profile (`EXIT_1` at `D = 16` and `D = 31/32`: 3,367
-against 2,101 and 9,402 against 5,147); almost all of it is the `PADZ`
+83% for the sparse profile (`EXIT_1` at `D = 16` and `D = 31/32`: 3,371
+against 2,101 and 9,406 against 5,147); almost all of it is the `PADZ`
 gadgets (two per level) and the per-field size checks. MIN adds the sighash reconstruction
-(about 270 bytes) on top of MID and removes `OP_TX`. The complete table,
+(about 300 bytes) on top of MID and removes `OP_TX`. The complete table,
 including `EXIT_K`, `EVICT_SUBTREE_h`, both compression encodings and the
 `FULL`-numerics-without-splice-opcodes data point, is
 `spec/scripts/sizes.md`; per-tier listings for `D = 4` are under
@@ -550,7 +550,7 @@ message, the rest is raw witness) but have not been generated or
 measured, and `UPDATE^x` follows `UPDATE`. A MIN tree as measured here is
 therefore created with its whole membership and only ever shrinks, by
 `EXIT_1` and `SPLIT`. CCV (section 4.6) is what BIP-443 adds on top of either numeric
-flavour: the same transitions at a smaller script than FULL (1,716 vs
+flavour: the same transitions at a smaller script than FULL (1,722 vs
 2,101 bytes for `EXIT_1` at `D = 16`) with no EC-ops dependency and `r`
 and `m` gone from every witness.
 
@@ -563,7 +563,9 @@ is the BIP-443 data tweak of `NUMS` by the root hash rather than
 `NUMS + H_state(r)·G`, so a CCV tree and a FULL tree with the same root
 have different scriptPubKeys (section 6.3).
 
-Three CCV calls per transition, in place of the scripts' key arithmetic:
+Three CCV calls per transition, preceded by the six-byte input-0 check
+`<SEL_CURR_INPUT> OP_TX OP_0 OP_NUMEQUALVERIFY` (`PROLOGUE_CCV`, enforcing
+7.1 rule 1 as FULL and MID do), in place of the scripts' key arithmetic:
 
 * **Authenticate the current state.** After the fold produces the old
   root `oh`, one call `<oh> <-1> <> <-1> <-1> CCV` (data, index, pk,
@@ -608,20 +610,26 @@ numerics (`claim_script_ccv` and `_claim_script_ccv0`, with
 unchanged apart from the mode flag below. The `0xC2` `SEQ_FINAL` is FULL's `0xFFFFFFFF` and the `0xC0`
 one MID's `0x7FFFFFFF`, since the carve bodies are those tiers'.
 
-The tier needs one introspection read per constrained amount (the three
-`OP_TX` calls above), so it does not remove `OP_TX`; it removes the EC ops
+The tier needs one `OP_TX` read for 7.1 rule 1 (`SEL_CURR_INPUT` in
+`PROLOGUE_CCV`, 6 bytes) and one per constrained amount, so it does not
+remove `OP_TX`; it removes the EC ops
 draft and `OP_TWEAKADD` from the dependency list. It comes in both
 numerics: `0xC2` (BIP-441, the sizes above) and, with the MID tier's
 encoding (seven-element leaves, `PADZ`, sums below 2^31 sat, sparse
-`D ≤ 31`), `0xC0`; the CCV binding itself is numerics-independent. In
+`24 ≤ D ≤ 31`), `0xC0`; under `0xC0`, `-1` operands to
+`OP_CHECKCONTRACTVERIFY` use `OP_1NEGATE` (`0x4f`) to satisfy
+`SCRIPT_VERIFY_MINIMALDATA`, whereas under `0xC2` (`0x4f` being an
+`OP_SUCCESSx` opcode) they use the 1-byte push `0x01 0x81`. In
 `0xC0` the tier covers every transition it covers in `0xC2`. `SPLIT` is
-MID's carve body (8.6.2) with no `r` on the altstack, `CHECK_INPUT` on the
+MID's carve body (8.6.2) with `PROLOGUE_CCV` (no `r` or `m` on the
+altstack), `CHECK_INPUT` on the
 first step's old root and the assign-mode output check in place of
 `FINAL`. `EVICT_SUBTREE_h` is the MID tier's element-based sweep (8.7):
 the same pre-pass of leaf steps and mirrored post-order hash pass, with
 each payout a `CHECK_OUTPUT|DEDUCT` call on the leaf's exit-key element at
 the dynamic output index, followed by the exact `OP_TX` amount read. Its
-witness is MID's minus `r` and `m` and no prologue runs, so the
+witness is MID's minus `r` and `m` and `PROLOGUE_CCV` leaves nothing on
+the stack, so the
 1,000-element bound of 4.5 applies with one more position to spare (55 of
 64 occupied positions at `h = 6`, `D = 16`).
 
@@ -674,13 +682,15 @@ old leaf's exit key at the dynamic output index, followed by the exact
 `SEQ_FINAL` stop, the unchanged marker, the amount-only element,
 conservation) is decided by the numerics' own `REWRITE_STEP`, token for token, so the `0xC2` form keeps
 FULL's `SEQ_FINAL` and the `0xC0` form MID's. The witness is FULL's
-(`0xC2`) or MID's (`0xC0`) minus `r` and `m`, and no prologue runs. At
-`D = 16` on the mixed 16-position cohort `REWRITE_4` measures 5,471 /
+(`0xC2`) or MID's (`0xC0`) minus `r` and `m`, and `PROLOGUE_CCV` leaves
+nothing on the stack. At
+`D = 16` on the mixed 16-position cohort `REWRITE_4` measures 5,477 /
 4,035 bytes of script / witness data under `0xC2` beside FULL's 5,784 /
-4,099, and 11,260 / 4,372 under `0xC0` beside MID's 11,556 / 4,436: the
+4,099, and 11,263 / 4,372 under `0xC0` beside MID's 11,556 / 4,436: the
 CCV payout is 4 bytes longer than either tier's P2TR compare, so the
-saving is the fixed part alone (`PROLOGUE` and the key arithmetic of
-`FINAL` gone, `CHECK_INPUT` in, the 8-byte mode flag added), 377 bytes under `0xC2` and 360 under
+saving is the fixed part alone (the key arithmetic of `PROLOGUE` and
+`FINAL` gone, `PROLOGUE_CCV`, `CHECK_INPUT` and the mode flag in), 371
+bytes under `0xC2` and 357 under
 `0xC0`, less 4 per position, and the witness loses the 64 bytes of `r`
 and `m` (the empty mode flag adds none). Per leaf the rewrite therefore costs what it costs in FULL and
 MID to within a few vB (11).
@@ -705,8 +715,9 @@ mode flag described above, as every rewrite does. Two tree inputs with the same 
 0 (a second `DEDUCT`, or a `DEDUCT` beside an assign, fails), which
 `tools/test_ccv.py` checks. Under `0xC0` the merge's witness supplies
 the source leaf's block before the target's, with `src_is_left` setting
-only their order inside the pair node, and `X` and the source's
-residual arrive as minimal numbers with `PADZ` pads; the reclaim branch
+only their order inside the pair node. The level `Y` arrives as a
+minimal number with its `PADZ` pad, and the target's new amount, which
+the script computes, with a pad alone; the reclaim branch
 needs the leaf's `evict_after` as a number and pad for
 `OP_CHECKLOCKTIMEVERIFY`, so `RECLAIM_1` and each reclaimed position of
 the rewrite carry those elements where a signature would go, as
@@ -719,19 +730,20 @@ transfer's two leaves of every pair being amount-only, and leave `h = 6`
 over the limit (1,753 elements before, 1,305 after; CCV0: 1,752 and
 1,304), so they do not move the bound.
 
-Output 0's amount rule under several tree inputs *(informative)*. Every
-CCV call in the tier names the current input (index `-1`) or a fixed
-output, so two tree inputs in one transaction each require output 0 to be
-their own successor: two trees in different states cannot meet at all. Two
-inputs carrying the same state (the same scriptPubKey funded twice) could
-otherwise share one output 0 that satisfies both `out0 == ns` checks and
-strand one input's amount; BIP-443 prevents that, because the assign mode
-accumulates every input's residual into one per-output minimum, so output
-0 would have to carry both while equalling one `ns`. A payout output
-likewise cannot be deducted by two inputs. `tools/test_ccv.py`
-(`test_two_trees`) runs both cases. The terminal exit issues no output
-check; with exact payouts and the input-amount equality its residual is
-zero, and a residual left unassigned is in any case only fee (4.1 item 7). Reference: `tools/layertree_ccv.py` (both
+Output 0 and 7.1 rule 1 under CCV *(informative)*. BIP-443's per-output
+amount accumulator (`ccv_min_amount[0]`) alone does not replace 7.1 rule 1
+(`input_index == 0`): without the input-0 check, two same-state CCV tree
+inputs of amount `S` each running `JOIN_0` (or an amount-only `REWRITE_h`
+rule 3 raise) of `+S` on an operator leaf would both compute `ns = 2S ==
+ccv_min_amount[0]` and merge into one output while erasing `S` of member
+claims; two sibling cohorts detached under the same `m_h` could re-merge by
+complementary `JOIN`s; a terminal exit (`nh == E_D`) issues no output-0 CCV
+check and would compose freely with another tree input; and spending a tree
+at `vin[1]` would bypass outpoint-chain followers expecting input 0 (9.7).
+Prepending `PROLOGUE_CCV` (`<SEL_CURR_INPUT> OP_TX OP_0 OP_NUMEQUALVERIFY`,
+6 bytes) closes all four cases by pinning every CCV transition to input 0,
+just as `PROLOGUE` does in FULL and MID; `tools/test_ccv.py`
+(`test_two_trees`) checks these negatives. Reference: `tools/layertree_ccv.py` (both
 profiles, both numerics), tests in `tools/test_ccv.py`, Go mirror in
 `script/ccv.go`.
 
@@ -757,7 +769,7 @@ K-payout transition) is compatible with all scripts in this document.
 | `TAG_VOUCHER` | `"LayerTree/voucher"` (vouchers, 7.5: over `tree_id`, the source leaf's body and the claim leaf) |
 | `TAG_VOUCHER_H` | `"LayerTree/voucher-hashlock"` (hash-locked vouchers, 7.5.1) |
 | `TAG_EXIT` | `"LayerTree/exit"` (the exit authorisation of `EXIT_K^t`, 7.2 rule 7, over `tree_id` and the leaf's body; distinct from the voucher tags so that neither message can serve as the other) |
-| `TAG_VOUCHER_M`, `TAG_VOUCHER_HM` | `"LayerTree/voucher-merge"`, `"LayerTree/voucher-merge-hashlock"` (merge vouchers, 7.5.4: over `tree_id`, the source's and the target's bodies and the target amount) |
+| `TAG_VOUCHER_M`, `TAG_VOUCHER_HM` | `"LayerTree/voucher-merge-floor"`, `"LayerTree/voucher-merge-floor-hashlock"` (merge vouchers, 7.5.4: over `tree_id`, the source's body and its new amount). `"LayerTree/voucher-merge"` and `"LayerTree/voucher-merge-hashlock"` are retired and MUST NOT be reused: a voucher under them signs the target's level, which 7.5.4 would read as a lower level of the source |
 | `TAG_POS` | `"LayerTree/pos"` (sparse profile positions) |
 | `TAG_TREE_ID` | `"LayerTree/tree-id"` (the RECOMMENDED `tree_id` derivation, 6.2) |
 | `NUMS` | BIP-341 `H`: x = `50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0`, compressed `02 || x` |
@@ -935,14 +947,24 @@ invariant of any tree output that was created by a valid transition.
 ### 6.1 State key
 
 For a root hash `r`, the **state tweak** is `t = int(H_state(r))`. If
-`t = 0` or `t ≥ n` the state is invalid; implementations MUST reject such a
-root (probability 2^-128; a colliding root can be avoided by changing any
-leaf's `seq`).
+`t = 0` or `t ≥ n` the state is invalid; off-chain implementations MUST
+reject such a root when constructing or validating a tree state (probability
+below 2^-127; a colliding root can be avoided by changing any leaf's `seq`
+or `nonce`).
 
 The **state key** is `P = NUMS + t·G`, and the tree output's BIP-341
 *internal key* is `x(P)`. Because nobody knows the discrete logarithm of
 `NUMS`, the key path is unspendable: every spend of a tree output is a
 script-path spend through one of the transition scripts.
+
+*(informative)* At the unreachable scalar boundaries `t = 0` and `t ≥ n`,
+the tiers' on-chain primitives differ slightly: FULL's `OP_EC_POINT_MUL`
+reduces scalars modulo `n` (`t = 0` produces the point at infinity, which
+fails `OP_EC_POINT_X_COORD`), MID and MIN's `OP_TWEAKADD` rejects `t ≥ n`
+and leaves `NUMS` unchanged at `t = 0`, and CCV uses BIP-443's untagged
+`sha256(NUMS || r)` tweak (6.3), which rejects scalars `≥ n`. Rejecting
+`t = 0` and `t ≥ n` off-chain keeps every tier inside the common domain
+`1 ≤ t < n`.
 
 ### 6.2 Taptree
 
@@ -1098,7 +1120,10 @@ Rules:
    * `sig` MUST be a valid BIP-340 signature over the BIP-341 signature hash
      of `tx` for input 0 by `leaf.owner_key`, with a hash type that commits
      to all outputs (`SIGHASH_DEFAULT` or `SIGHASH_ALL`, with or without
-     `ANYONECANPAY`). The covenant fixes output 1's script but only bounds
+     `ANYONECANPAY`). This hash-type restriction is an off-chain signer
+     obligation, not checked in script (the scripts run `OP_CHECKSIGVERIFY`
+     without inspecting signature length or byte 65, 10.7): the covenant
+     fixes output 1's script but only bounds
      its amount, so a signature that does not cover outputs would let a
      relayer divert the difference to fees;
    * output 1's amount MUST be less than or equal to `leaf.amount`. The
@@ -1466,15 +1491,21 @@ bookkeeping obligations therefore do not arise. This is the right shape
 when the sender is the party broadcasting and paying the fee, which is the
 common case for a member paying a member.
 
-It advances `seq` even though there is no voucher to retire, because
-without that a `SPLIT` down and a later `UPDATE` back to the same amount
-would restore a leaf byte for byte and revive any voucher signed against
-it.
+A partial `SPLIT` (`claim_leaf.amount < source_leaf.amount`) advances the
+residual source leaf's `seq` by one even though there is no voucher to
+retire, so a partial `SPLIT` down and a later top-up cannot restore the
+source leaf's old `seq`. By contrast, a full-drain `SPLIT`
+(`claim_leaf.amount == source_leaf.amount`) empties the source position to
+`E_0` in step 1 and writes `claim_leaf` in step 2 with whatever `nonce` and
+`seq` the owner signs, with no operator signature: an owner who full-drains
+into a leaf carrying the same `(owner_key, nonce)` and a lower `seq` resets
+its own `seq` and revives vouchers or exit authorisations signed for that
+body (7.2 rule 7, 9.6, 10.3).
 
 It needs no `OP_CHECKSIGFROMSTACK`. `CLAIM` is excluded from the MIN tier
 only because that opcode is unavailable there (4.5); `SPLIT` is not, and
 is the first member-to-member transition MIN supports (8.6.2). It costs
-6,655 bytes of script at `D = 16`, about 1.8 times `EXIT_1`: the two fold
+6,683 bytes of script at `D = 16`, about 1.8 times `EXIT_1`: the two fold
 passes are MID's, and the sighash reconstruction is paid once.
 
 `owner_sig` is the only thing that binds the new leaf to its recipient: the
@@ -1531,8 +1562,8 @@ variant as `claim_script(…, exit_consent=True)` in every tier that has
 #### 7.5.4 CLAIM^m (merge into the sibling)
 
 `CLAIM^m` executes a **merge voucher**: an owner-signed instruction to
-raise the source leaf's *sibling* to a stated amount, taking the
-difference from the source. `CLAIM^hm` is the same with a payment hash,
+lower the source leaf to a stated amount and give the difference to its
+*sibling*. `CLAIM^hm` is the same with a payment hash,
 as 7.5.1 adds one to `CLAIM`. Both are tree-creation parameters of the
 dense profile, visible in `m`. Their purpose is the pending-leaf receive
 of `design/pending-receive.md`, where the source is an operator-funded
@@ -1543,17 +1574,18 @@ Voucher: `voucher_sig` is a BIP-340 signature by `source_leaf.owner_key`
 over
 
 ```
-H_voucher_m( tree_id || body(source_leaf) || body(target_leaf) || le64(X) )
+H_voucher_m( tree_id || body(source_leaf) || le64(Y) )
 ```
 
-or, for `CLAIM^hm`, `H_voucher_hm( … || le64(X) || payment_hash )`, under
+or, for `CLAIM^hm`, `H_voucher_hm( … || le64(Y) || payment_hash )`, under
 tags of their own (5.1) so that neither form can be redeemed as the
-other or as a carve voucher. `X` is the amount the target is raised to:
-an absolute level, not an increment.
+other or as a carve voucher. `Y` is the amount the source is lowered to:
+an absolute level, not an amount to move. The target's body and amount
+are not part of the message.
 
 Witness inputs: sibling path of the pair (`D − 1` levels, the pair's node
 at height 1), the pair's left and right leaves, `src_is_left` (empty or
-`0x01`), `X` (8 bytes), `voucher_sig`, a 32-byte `preimage` for
+`0x01`), `Y` (8 bytes), `voucher_sig`, a 32-byte `preimage` for
 `CLAIM^hm`, `r`, `m`.
 
 Rules:
@@ -1565,41 +1597,53 @@ Rules:
    `target_leaf.exit_key` MUST both equal `source_leaf.exit_key`; neither
    leaf's `seq` may be `SEQ_FINAL`; in a
    tree that names `RECLAIM_KEY` the target MUST NOT be reclaimable.
-3. `d = X − target_leaf.amount` MUST be at least 1, and the source's
-   residual `source_leaf.amount − d` MUST be 0 or at least `DUST_MIN`.
-4. The new target leaf is the old one with `amount = X`. The new source
-   leaf is the old one with `amount` lowered by `d` and every other field,
-   `seq` included, unchanged; a residual of 0 makes the source position
-   `E_0`.
+3. `d = source_leaf.amount − Y` MUST be at least 1, and `Y` MUST be 0 or
+   at least `DUST_MIN`. Under `0xC0` numerics `Y` MUST be the minimal
+   encoding of a non-negative number (`NONNEG`, 10.6).
+4. The new source leaf is the old one with `amount = Y`, and `Y = 0` makes
+   the source position `E_0`. The new target leaf is the old one with
+   `amount` raised by `d`. Every other field of both, `seq` included, is
+   unchanged.
 5. The old pair node folds to `(r, S)` with `S` equal to input 0's amount;
    the new pair node's fold defines output 0, whose amount is `S`.
 
-*(informative)* Rule 2 is what makes a merge harmless to the party that
-did not sign it. The target is owned by the source's exit key and pays
-out to it, so value can move only into a leaf that key controls and
-exits to itself, and only into the one leaf at the sibling position,
-which nobody else can remove before its lease. Requiring the exit keys
-to match also rules out a cycle in which two siblings, each owned by the
-other's exit key, merge in both directions so that a replayed voucher
-moves value again: with equal exit keys such a cycle can only run
-between two leaves of one key (the Lean model's `merge_cycle_overpays`
-exhibits the cycle the owner condition alone allows). Without the position rule a source owner could graft another
-leaf the exit key owns and drain the source into it just far enough to
-make an outstanding voucher underflow (`design/pending-receive.md`,
-*Review*). Rule 4 leaves the source's body unchanged, so a merge voids
-no voucher against it, and rule 3's absolute target makes replay
-harmless while the target's amount only rises: once the target holds
-`X` the voucher moves nothing, and an older voucher with a lower target
-is a no-op after a newer one. A target
-whose amount falls without its body changing would revive merge
-vouchers already spent; the operator MUST advance the target's `seq` in
-any decrease it co-signs, as 9.6 requires of a voucher's source. The
-`SEQ_FINAL` exclusion keeps merges away from channel leaves (C.6.5). The
+*(informative)* **The source records what has been paid.** Once the source
+holds `Y` or less the voucher moves nothing. Replaying it, or redeeming
+an older voucher with a higher level, is refused, and an older voucher
+redeemed first leaves the newer one to move the rest. Up to 0.16.0 the
+message named the target's level instead, and the record was the target's
+amount. The target's owner can change that without the operator: a
+partial carve lowers the amount, and a full drain into the same slot
+(7.5.2) puts the old body back at any amount. Each time, the same voucher
+paid again, and lowering the target before its first redemption enlarged
+the draw. The operator signs none of those steps and can check none of
+them. The source's amount rises only by a write the operator co-signs
+(9.5) or, in a slot the source has left, by a carve of the carver's own
+value. So nothing that happens to the target can change what a voucher
+pays, and the message does not name the target. Its owner may spend it,
+carve it or renew its lease while vouchers are outstanding.
+
+Rule 2 is what makes a merge harmless to the party that did not sign it.
+The target is owned by the source's exit key and pays out to it, so value
+can move only into a leaf that key controls and exits to itself, and only
+into the one leaf at the sibling position, which nobody else can remove
+before its lease. Without the position rule a source owner could graft
+another leaf the exit key owns and merge part of the source into it
+(`design/pending-receive.md`, *Review*). Equal exit keys also mean that
+two siblings can merge in both directions only when one key holds all
+four roles, so a replayed voucher moves value only between that key's own
+leaves (the Lean model's `merge_cycle_overpays`). Rule 4 leaves both
+bodies unchanged, so a merge voids no voucher. The `SEQ_FINAL` exclusion
+keeps merges away from channel leaves (C.6.5).
+
+The cost is that an amount-only top-up of the source (7.9 rule 3) is paid
+out with the rest, which 9.5 forbids the operator to sign. The operator is
+the party that would lose by it. The
 script is measured in 8.8; it carries one path where `CLAIM` carries
 two. In the `0xC0` numerics (MID, CCV0) the
-witness supplies the source's block before the target's, `X` arrives as
-a minimal number with a `PADZ` pad (so an `X` of `2^31` or more cannot
-be redeemed there; the signed message still carries `le64(X)`, so one
+witness supplies the source's block before the target's, `Y` arrives as
+a minimal number with a `PADZ` pad (so a `Y` of `2^31` or more cannot
+be redeemed there; the signed message still carries `le64(Y)`, so one
 voucher serves every tier), and a reclaimed position carries its
 lease as a number and pad for `OP_CHECKLOCKTIMEVERIFY` (7.9 rule 8,
 7.11).
@@ -1640,7 +1684,8 @@ enforces the rules of its type.
 ### 7.7 EVICT_SUBTREE_h (cohort sweep)
 
 `EVICT_SUBTREE_h` evicts every remaining leaf of one aligned subtree of
-height `h` in a single spend. It is intended for cohorts: the operator
+height `h` (`1 ≤ h ≤ D`; `h = 0` MUST NOT be compiled, since a single leaf
+is evicted by `EXIT_1`) in a single spend. It is intended for cohorts: the operator
 grafts a batch of members into one aligned subtree with a common
 `evict_after` (`JOIN_h`), and sweeps the subtree once the lease has
 expired.
@@ -1699,15 +1744,17 @@ owner signs) or by a miner that accepts the non-standard removal.
 
 ### 7.9 REWRITE_h (cohort rewrite)
 
-`REWRITE_h` replaces the contents of one aligned subtree of height `h` in
+`REWRITE_h` replaces the contents of one aligned subtree of height `h`
+(`1 ≤ h ≤ D`; `h = 0` MUST NOT be compiled, since a single leaf is updated by
+`UPDATE` or removed by `EXIT_1`) in
 a single spend, with the consent of every owner whose leaf changes and of
 the operator. It is the cohort form of `UPDATE`, and with rule 5 it is
 also a mass exit, a cohort join and an intra-cohort settlement: within one
 transaction a position can go from a leaf to `E_0` (an exit, paid out),
 from `E_0` to a leaf (a join, funded), or from one leaf to another (a
 resize, renewal, key rotation or payment). It is a tree-creation
-parameter: a taptree MAY include `REWRITE_h` for any set of heights, and
-the choice is visible in `m`.
+parameter: a taptree MAY include `REWRITE_h` for any set of heights
+`1 ≤ h ≤ D`, and the choice is visible in `m`.
 
 Witness inputs: sibling path of the subtree root (`D − h` levels); for
 each of the `2^h` positions in position order an **old element**, the
@@ -1765,28 +1812,43 @@ Rules:
    rule 3 requires `sig_i`, the witness carries one further signature
    `xsig_i`, which MUST be valid over `tx` by `old_i.exit_key`. This is
    `UPDATE^x` (7.4 rule 5) applied to the cohort, and a tree whose taptree
-   carries `UPDATE^x` or `CLAIM^x` (7.5.3) MUST use `REWRITE_h^x` in place
-   of `REWRITE_h`, for the same reason: a plain `REWRITE_h` beside either
-   reopens the splice (C.6.6) and the voiding path (10.3) they close, and
-   the counterparty verifies the choice from `m`.
+   carries `UPDATE^x` or `CLAIM^x` / `CLAIM^hx` (7.5.3) MUST use
+   `REWRITE_h^x` in place of `REWRITE_h` (and `REWRITE_XR_h` in place of
+   `REWRITE_R_h` when `RECLAIM_KEY` is set). Compilers MUST derive the form
+   from the whole option set: a set with `UPDATE^x`, `CLAIM^x` or
+   `CLAIM^hx` compiles `REWRITE_h^x` whatever its `rewrite_x` option says
+   (`rewrite_x` only adds consent to a set with none of the three), and no
+   set compiles both forms, for the same
+   reason `UPDATE^x` replaces `UPDATE` (a plain `REWRITE_h` sibling tapleaf
+   in `m` reopens the splice of C.6.6 and the voiding path of 10.3 on-chain),
+   and the counterparty verifies the choice from `m`.
 8. **Reclaim form.** In a tree that names `RECLAIM_KEY` (6.2) every
    `REWRITE_h` and `REWRITE_h^x` it carries, for `h ≥ 1`, has two further
    exemptions for a position whose old element is a reclaimable leaf;
    positions `2i` and `2i + 1` of the subtree form a **pair**.
-   * **Transfer.** At an even position, a new leaf identical to the old
-     one in every field but `amount`, with a lower amount, needs no
-     signature, provided the odd position of the same pair holds an old
-     leaf that is not reclaimable and whose `owner_key` and `exit_key`
-     both equal the reclaimable leaf's `exit_key`, and its new element is that leaf with
-     its `amount` raised by exactly the decrease. The odd leaf's `seq`
+   * **Transfer.** At an even position, any new leaf identical to the old
+     one in every field but `amount`, with a lower amount, enters the
+     transfer branch: it needs no signature and no lock-time check, and the
+     odd position of the same pair MUST hold an old leaf that is not
+     reclaimable and whose `owner_key` and `exit_key` both equal the
+     reclaimable leaf's `exit_key`, with its new element equal to that leaf
+     with its `amount` raised by the exact decrease. The odd leaf's `seq`
      MUST NOT be `SEQ_FINAL`, or else its owner signs for it as rule 3
      requires, since the raise passes only through rule 3's exemption.
+     Because Transfer requires the even position's new element to remain a
+     leaf (`same_body`), it leaves a positive residual on the pending leaf
+     (5.2, 9.6.3 rule 1); draining a pending leaf completely to `E_0` before
+     its deadline uses `CLAIM^m` or `CLAIM^hm` (7.5.4 rule 4).
    * **Reclaim.** Any other change of a reclaimable leaf, an amount-only
-     increase excepted (rule 3), needs no signature and no payout, and
+     increase excepted (rule 3) and an even-position same-body decrease
+     excepted (which always enters the Transfer branch above, even after
+     `old.evict_after`), needs no signature and no payout, and
      requires `tx.nLockTime` to be at least the old leaf's `evict_after`
      (`OP_CHECKLOCKTIMEVERIFY` semantics). It is `RECLAIM_1` (7.11)
-     inside the rewrite: the position may be emptied, its value then
-     being free for the transaction, or replaced by a new leaf.
+     inside the rewrite: the position may be emptied (`E_0`), its value then
+     being free for the transaction, or replaced by a leaf whose body
+     differs from the old one (so a partial reclaim at an even position
+     without a sibling transfer advances `seq` or changes `nonce`).
 
    No other position gains an exemption. A reclaimable leaf's changes
    other than these take the reclaim branch, so a tree that needs an
@@ -1828,7 +1890,8 @@ either its old element or `E_0`, and is not a separate script.
 
 ### 7.10 DETACH_h (subtree detach)
 
-`DETACH_h` moves one aligned subtree of height `h` into a tree output of
+`DETACH_h` moves one aligned subtree of height `h` (`1 ≤ h < D`; `h = 0`
+MUST NOT be compiled) into a tree output of
 its own. After it the cohort is a LayerTree of depth `h` whose root is the
 node the members already hold proofs against, so every later transition
 on the cohort pays `h` levels instead of `D`, and the cohort's output
@@ -1967,8 +2030,8 @@ triggered by a witness.
 
 **`PAD8`** — `[n] → [enc64(n)]` for `n < 2^64`. A single addition: the
 minimal encoding of `n + 2^64` is `le64(n) || 0x01`. (For `n ≥ 2^64` the
-result is longer than 9 bytes and every use in this document is followed by
-a check that then fails, see section 10.6.)
+result is either a 9-byte string ending in a byte `≥ 0x02` or 10 or more
+bytes, never ending in `0x01` at length 9, see section 10.6.)
 
 ```
 <2^64> OP_ADD
@@ -2237,8 +2300,9 @@ The rest of the script is byte for byte the `UPDATE` script above. In MID
 the same line is `21 OP_PICK OP_CHECKSIGVERIFY`, picking the `ek` element of
 the old leaf directly.
 
-**CCV tier.** Under CCV (4.6, both numerics) `PROLOGUE` is dropped (no `r`,
-no `m`), `CHECK_OLD` is `CHECK_INPUT` and `FINAL` is `FINAL_SEL`, the
+**CCV tier.** Under CCV (4.6, both numerics) `PROLOGUE` is replaced by
+`PROLOGUE_CCV` (`<SEL_CURR_INPUT> OP_TX OP_0 OP_NUMEQUALVERIFY`, with no `r`
+or `m` in the witness), `CHECK_OLD` is `CHECK_INPUT` and `FINAL` is `FINAL_SEL`, the
 mode-selecting form, so the witness has one more element at the very
 bottom, the output-0 mode flag `flag`: `path(D)` is preceded by `flag`.
 A decrease of the leaf's amount (7.4 leaves it free for the transaction)
@@ -2391,7 +2455,7 @@ signs after the spender has ground the fee input's `nSequence`, since the
 signature covers it. Listing: `spec/scripts/MIN_SPLIT_D4.txt`.
 
 In the CCV tier (4.6) the witness of all three carves loses `r` and `m`,
-there is no prologue, the first step's old root is bound by `CHECK_INPUT`
+`PROLOGUE_CCV` enforces input 0, the first step's old root is bound by `CHECK_INPUT`
 and output 0 by the assign-mode `FINAL`. `SPLIT` keeps the two
 authorisation lines above and `CLAIM` the voucher check of 8.6 from
 `OP_2 OP_PICK` to `OP_VERIFY`, token for token: neither names `m`. Under
@@ -2433,7 +2497,7 @@ of 8.6 unchanged. Listing: `spec/scripts/MID_CLAIM_X_D4.txt`.
 
 **CCV tier.** Under `0xC2` numerics the check is FULL's, token for
 token (`EXIT_CONSENT(3)`, `EXIT_CONSENT(4)` under the hash lock), run
-first since the tier has no prologue; under `0xC0` it is the MID
+immediately after `PROLOGUE_CCV`; under `0xC0` it is the MID
 tier's. The rest is the tier's `CLAIM` or `CLAIM^h` (4.6). Listings:
 `spec/scripts/CCV_CLAIM_X_D4.txt`, `spec/scripts/CCV0_CLAIM_X_D4.txt`.
 
@@ -2505,7 +2569,7 @@ HASH_PASS(h)                                       # T oh os              | m r
 ```
 
 `EVICT_LEAF_STEP` takes the flag (`OP_SWAP OP_IF`, so `MINIMALIF` makes it
-exact); for a present leaf it checks `CLTV(ea_num)`, `PADZ(ea_num) ==
+exact); for a present leaf it checks `CLTV(NONNEG(ea_num))`, `PADZ(ea_num) ==
 evict_after`, `evictor_key == OPERATOR_KEY` and the exact payout to the
 next output as in FULL, then parks the node on the altstack as the pair
 `(s, sc)` with `sc = H_leaf(leaf) || amount || 0x01`, the 41-byte form a
@@ -2726,7 +2790,7 @@ the nonzero pad, the missing element and any other flag all fail in the
 suites (14).
 
 **CCV tier.** Under `0xC2` numerics the rewrite is this section's
-machine with `PROLOGUE` dropped (no `r`, no `m`), `CHECK_OLD` and `FINAL`
+machine with `PROLOGUE` replaced by `PROLOGUE_CCV` (no `r`, no `m`), `CHECK_OLD` and `FINAL`
 the CCV tier's (4.6) and the exit payout of `REWRITE_STEP` one
 `CHECK_OUTPUT|DEDUCT` call in place of the P2TR compare:
 
@@ -2817,14 +2881,32 @@ ws sig`: the sum is a minimal number with its `PADZ` pad, checked by
 output 1's amount as bytes. Listings: `spec/scripts/CCV_DETACH_2_D8.txt`,
 `spec/scripts/CCV0_DETACH_2_D8.txt`.
 
-### 8.11 MIN witness elements and standardness
+### 8.11 MIN witness framing and standardness
 
-*(informative)* The MIN tier reconstructs the BIP-341 signature message
-from witness-supplied serialisations (4.5), and its `EXIT_1` and `SPLIT`
+The MIN tier reconstructs the BIP-341 signature message (`Epoch(0x00) ||
+hash_type(0x00) || nVersion || nLockTime || sha_prevouts || sha_amounts ||
+sha_scriptpubkeys || sha_sequences || sha_outputs || spend_type(0x02) ||
+input_index(0) || tapleaf_hash || key_version(0x00) || codesep_pos(-1)`)
+from witness-supplied slices (`sighash_tail` in `tools/layertree_min.py`,
+`minSighashTail` in `script/min.go`). To prevent cross-field concatenation
+splicing across BIP-341 digest boundaries and enforce the fixed two-input
+transaction shape (4.5), the script MUST verify the exact byte length of
+every fixed-width witness slice with `OP_SIZE <N> OP_EQUALVERIFY` before
+concatenation: `ver` (4 bytes), `lock` (4 bytes), `sha_prevouts` (32 bytes),
+`sha_seqs` (32 bytes), `tapleaf` (32 bytes), and `amt_in1` (8 bytes, pinning
+`sha_amounts` to two 8-byte input amounts), and MUST verify that the
+serialised fee-input scriptPubKey `spk_in1_ser` is a single length-prefixed
+script (`spk_in1_ser[0] + 1 == size(spk_in1_ser)`, pinning
+`sha_scriptpubkeys` to two inputs). Without these framing checks, variable
+lengths let witness slices shift `D_amt`, `D_spk` and `D_out` onto attacker-chosen
+fields such as `sha_sequences` and unbind `tx.vout` or `(r, m)`.
+
+*(informative)* Its `EXIT_1` and `SPLIT`
 pass every output beyond the ones the script constrains as one raw
 element, `extra_outs` (`tools/layertree_min.py`), which the script
 concatenates into the output hash. Consensus bounds that element at 520
-bytes under tapleaf `0xC0`. Policy is tighter: Bitcoin Core relays a
+bytes under tapleaf `0xC0` (and the total concatenated output preimage
+`fixed_outs || extra_outs` at 520 bytes per `OP_CAT`). Policy is tighter: Bitcoin Core relays a
 `0xC0` tapscript spend only if no witness item exceeds 80 bytes
 (`MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE`, section 15). A serialised P2TR
 output is 43 bytes and a Pay-to-Anchor output 13, so one P2TR change
@@ -2876,8 +2958,17 @@ To add participants the operator prepares a `JOIN_h` transaction:
 
 A member's funds are safe by construction: the only transaction that can
 spend `U`'s input is one whose output 0 commits to a root containing `U`'s
-leaf. `U` SHOULD retain the leaf, both paths, `r`, `r'` and the transaction
-id (section 9.7).
+leaf. In step 3(e), `U` MUST also verify the field bounds of 5.2 (including
+`amount > 0`, `amount < 2^51`, `evict_after < 500,000,000` and, under `0xC0`
+sparse profiles, `24 ≤ D ≤ 31` and minimal-positive `pos_lo`) and that the
+supplied inclusion proof binds the expected tree depth `D` and leaf height
+`0` with no unused high bits set in its position or sparse bitmap. `U` MUST
+take `D` from the tree's creation options and never from the offer. `U` MUST
+retain the tree's creation option set `TreeOptions` (6.2, 9.1; or
+precomputed `(h, m_h, exit_script_h, control_block_h)` for every supported
+`DETACH_h` height) alongside its leaf, both paths, `r`, `r'` and the
+transaction id, so that it can construct a unilateral exit if its cohort is
+later detached (7.10, section 9.7).
 
 A member re-joining a tree it has left, or any tree of the same lineage
 (7.10), MUST NOT do so with an `(owner_key, nonce, seq)` it has held
@@ -2985,8 +3076,215 @@ detach them (7.10, 10.8).
 
 `UPDATE` is used for lease renewal, resizing (splice-in with extra inputs,
 splice-out to other outputs), rotating keys, or transferring ownership. Both
-signers MUST verify the full transaction before signing; the covenant
+signers MUST verify the full transaction and all field bounds of 5.2
+(including `evict_after < 500,000,000`) before signing; the covenant
 enforces only that the tree output's amount tracks the change in the leaf.
+
+**Floor rule.** A merge voucher pays out everything its source holds above
+`Y` (7.5.4), so value added to the source under the same body is paid out
+too. In any tree whose taptree carries `CLAIM^m` or `CLAIM^hm`, for each
+pair of a `tree_id` and a leaf body:
+
+1. once it has signed a merge voucher over the body, the operator MUST NOT
+   co-sign a `JOIN`, `UPDATE` or `REWRITE_h`, in any form, whose new state
+   holds a leaf with that body, except at the position that already holds
+   it and at no more than its present amount. This covers a top-up, a
+   move, and a join that brings the body back, in any output of the
+   lineage. Nor may it sign a `SPLIT`, or a carve voucher, whose claim
+   leaf has that body: it signs those as the owner of the source, and the
+   new leaf would hold its own money;
+2. once it has co-signed a write that raises a leaf's amount and keeps its
+   body, the operator MUST NOT sign a merge voucher over that body. The
+   write may still confirm, and the voucher would pay out the increase.
+
+Three more rules keep a carve from producing a body that a merge voucher
+names, whether in its claim leaf or in what it leaves of its source. Rules
+3 and 4 apply to each `(owner_key, nonce)` in the lineage, because a carve
+raises its source's `seq` and can turn one body into another:
+
+3. the operator MUST give each new leaf it owns an `(owner_key, nonce)`
+   that no leaf of the lineage has had before and that no unredeemed
+   carve voucher gives its claim leaf. A co-signed write that changes a
+   leaf, or replaces it in its slot, MAY keep the pair. The claim leaf of
+   a carve is always a new leaf, even if the carve drains its source.
+   Including a voucher's claim leaf by `JOIN` or `UPDATE` (9.6) settles
+   that voucher and does not make a second leaf, if the voucher can no
+   longer be redeemed. Signing the same new leaf again is not a second
+   leaf if the two transactions conflict, or if a carve voucher is rebuilt
+   under 9.6;
+4. the operator MUST NOT sign both a merge voucher over a leaf and a carve
+   voucher whose claim leaf has the same `(owner_key, nonce)`, in either
+   order. A carve voucher can be redeemed against any later state that
+   holds its source, so the operator cannot know that it is spent without
+   watching the chain. If a carve voucher created the source, the operator
+   MUST change its `nonce` by a co-signed write, under the quiet period
+   below, before it signs a merge voucher over it. A source created by a
+   co-signed write or a `SPLIT` needs no such change;
+5. a carve that takes part of a leaf leaves the same leaf with `seq + 1`.
+   For each body, the operator MUST NOT sign both a merge voucher over it
+   and a `SPLIT` or carve voucher that would leave its source with that
+   body, in either order. The carve could otherwise produce the body at
+   an amount the level was not computed from, for example when a
+   replacement voucher names the body of a decrease that has not
+   confirmed, or after a co-signed write has lowered `seq`. A leaf MAY have
+   carve vouchers and merge vouchers over its present body. Once one of
+   those carves confirms, the operator MUST write another body by a
+   co-signed write, under the quiet period below, before it signs a
+   merge voucher over the leaf again.
+
+To add value, the operator writes a new body, for example the same leaf
+with a higher `seq`. After a carve voucher over the present body has been
+signed, or a partial `SPLIT` of it approved, rule 5 rules out `seq + 1`
+for this, even if the carve never confirms. The operator can skip a `seq`
+or change the `nonce`. The write needs the owner's signature (and, under
+`UPDATE^x` and `REWRITE_h^x`, the exit key's) and voids every voucher over
+the old body. Whenever a write that changes a source's body needs
+replacement vouchers, whether it adds value or not, the operator MUST
+compute them from one version of the write, sign them before it signs
+that version, and hand them over before the exit key's holder signs. A
+version is the tree output a write spends and the root it leaves. Its fee
+and its other inputs and outputs can change without making another
+version. Here a carve that creates a body with its claim leaf counts as a
+write that creates it. For each new body, the operator MUST NOT sign both
+a replacement voucher and any version of a write that creates the body
+other than the one the voucher was computed from, in either order. To use
+another version, it MUST use another body. A co-signed write that lowers a
+source and keeps its body MUST NOT have replacement vouchers, since they
+could be redeemed at the old amount before it confirms. If it needs them,
+it MUST change the body instead. Once the operator has built one, it MUST
+NOT sign replacement vouchers over that body. A 7.9 rule 8 transfer is not
+such a write, as it pays the recipient.
+
+The same amount is not enough to make two writes one version. If a merge
+confirms between them, the second starts from a smaller source, so the
+same new amount needs a higher level. A voucher computed from the first
+would pay out the difference. The same amount over the same output is not
+enough either: one write can replace the source, and the other can keep it
+and create the new body beside it.
+
+The ledger enforces this when a write or a carve is built. It records the
+first version that creates or moves each body. It marks the body if
+another version is built, or a write that lowers the body's amount where
+it stands. It refuses a replacement voucher over a marked body, and by
+rule 1 it refuses another version once a voucher is recorded. It cannot
+check a level, so it does not stop the operator from computing one from a
+decrease that keeps the body and has not been built. A voucher for a new
+payment needs no such check, since no other version can confirm after the
+quiet period. For a `SPLIT`, which the quiet period does not record, that
+also relies on signing writes only over a final state. Otherwise an
+unconfirmed chain of writes and `SPLIT`s signed in advance could still
+remove the body and create it again at another amount. If a write is
+rebuilt over another output or with another root before its replacement
+vouchers are signed, for example because a member drops out of a batch,
+the source needs another body, for example the next `seq` that rule 5
+allows.
+
+**Quiet period.** A level is right for one amount of one body, and a
+co-signed write that changes the source may confirm late, lose to another
+or be reorganised away. Both parties sign such a write only over a state
+of the source that each treats as final (10.11). From then until the spend
+of that output is final, the operator MUST NOT sign a merge voucher for a
+new payment over the source and the recipient MUST NOT release a preimage
+on the pair. The write that creates the source, such as the `JOIN` or the
+roll of a pending leaf, starts a quiet period too: no voucher over the
+new leaf may be relied on until that write is final. Otherwise a
+reorganisation can remove the leaf after the preimage is out.
+Replacement vouchers are the exception, since they cover only
+payments already released. Without this, a level computed from a decrease
+that has not confirmed can be redeemed at the old amount, and a payment
+released on the old body is lost when the write confirms. A merge and a
+7.9 rule 8 transfer are payments to the recipient, not writes in this
+sense.
+
+Each party MUST keep a durable record of the tree output each write
+spends, made before it signs the write. It MUST check the record and then
+its **latest final state**, in that order, and act on the result before it
+signs another write. The latest final state is the tree output whose
+creation is final and that no final transaction spends. The operator signs
+a merge voucher for a new payment, and the recipient releases a preimage,
+only if every output recorded for the source has settled and the source is
+in that state. An output has settled once a final transaction spends it,
+or conflicts with the transaction that created it or one of that
+transaction's ancestors. An older final state is not enough, since a later
+write may have changed the source. If the states were checked in the other
+order, a write could become final in between, and the party would act on
+the source as it was before that write. A party that cannot tell MUST NOT
+sign or release.
+
+In `formal/tla/FloorRule.tla`, both parties are safe under these
+rules for one source, at most two writes built at a time and
+reorganisations of up to two blocks. The operator builds a write, signs
+its replacement vouchers and signs the write in separate steps, then the
+recipient signs it, and other steps can come between these. The model
+starts with the source already final, so it does not cover its creation.
+Removing rule 1, the replacement vouchers, the quiet period or the rule on
+versions, comparing versions only by their amounts, or letting a
+replacement voucher name a body that a write lowers in place, breaks the
+safety of at least one party. The model has no carves. Rule 2 is not
+needed there if the operator's quiet period starts when it builds a write,
+as in the code, but it is if the quiet period starts when the operator
+signs. It stays because the record can enforce it without the chain.
+Signing writes only over a final state is not needed there either, now
+that each new body has one version. It stays because the model covers only
+one source, with no other leaves or carves, and a `SPLIT` can need it.
+
+The operator MUST make each record durable before it releases the
+signature, and MUST NOT remove one, including on a reorganisation. The
+records for rules 1, 2, 4 and 5 do not depend on what has confirmed, so
+they need no view of the chain. The five rules protect the operator, and
+it signs everything they cover, so only the operator loses by breaking
+one. `FloorLedger` in `txn/floors.go` implements rules 1, 2, 4 and 5. An
+operator of such a tree MUST sign merge vouchers for new payments with
+`SignPaymentVoucher`, those that cover only released payments with
+`SignReplacementVoucher`, and its carve vouchers with `SignCarveVoucher`.
+These record what they sign first. It MUST also set `TreeState.Ledger`, so
+that the builders check the record. `SignVoucher`, `SignVoucherH` and `Voucher.Sign` in `msg` keep no
+record and are for other owners. The ledger enforces rule 3 in part. It
+refuses a new leaf whose pair has had a merge voucher. In a write, it also
+refuses one whose pair another leaf of the new state has, and in a carve,
+one whose pair any leaf of the old state has. It does not see other trees
+of the lineage, writes or splits that have not confirmed, or a pair whose
+leaf left without a merge voucher. It lets a write create a leaf with a
+pair that a carve voucher gives its claim leaf, and it does not tell a
+second claim leaf with that pair from a rebuilt voucher. Rule 4 bars all
+of these last leaves from having merge vouchers. The operator keeps the
+rest of rule 3 itself.
+
+`QuietPeriod` in `txn/quiet.go` checks the quiet period for both parties.
+Each has its own, with its own store and its own view of what is final,
+and one MUST serve everything that signs writes or makes payments for that
+party. The operator's ledger cannot be created without one. In a tree
+that has merges, with `TreeState.Ledger` set, the operator's `JOIN`,
+`UPDATE` and `REWRITE_h` builders record every leaf they change, except
+the pair of a 7.9 rule 8 transfer. This includes writes that only the
+operator signs, such as a top-up or a roll. They record a write when they
+build it, so one that is never signed also starts a quiet period. It lasts
+until the output the write would spend has settled. If nothing else spends
+that output, the operator can end it by spending the output itself and
+waiting until that spend is final. If the output was on a branch that
+never confirmed, the operator's view of the chain needs the transactions
+that led to it to tell that the branch is dead. `SignPaymentVoucher` refuses
+during one. A recipient MUST sign each transaction that changes its source
+inside `SignWrite`, and MUST release preimages with `ReleasePreimage`,
+which also checks that the voucher is over the source in that state and
+is redeemed by the preimage. Each holds one lock from its check to its
+signature or release.
+
+The code relies on the caller for the rest. The caller supplies a correct
+view of the chain, and checks the source's path to the tree output and
+that the tree carries `tree_id`. It uses `SignReplacementVoucher` only for
+released payments. A recipient records each payment as released before
+it sends the preimage, checks that replacement vouchers cover all of them
+before it signs a write, and makes the other checks of 9.6.3 rule 2,
+including that `Y` is 0 or at least `DUST_MIN`. If a payment was recorded
+as released but its preimage may not have been sent, for example after a
+crash, the recipient makes every check again before it sends it. The
+payment still counts as released for replacement vouchers.
+Nothing stops a party from signing or releasing without these functions.
+They do not check that a write is signed only over a final state of its
+source, so each party checks that itself. Other transactions, such as
+exits, evictions, `RECLAIM_1` and carves, are not recorded unless a
+recipient signs them inside `SignWrite`.
 
 ### 9.6 Vouchers
 
@@ -3168,7 +3466,10 @@ each make the honest party's transaction fail.
 A tree that names `RECLAIM_KEY` and carries `CLAIM^hm`, `UPDATE^x`,
 `EXIT^=`, `CLAIM^x` in place of `CLAIM`, and `REWRITE_h^x` in place of
 `REWRITE_h`, without `SPLIT`, can receive a Lightning payment
-atomically into a member's leaf. `design/pending-receive.md` derives the
+atomically into a member's leaf. The recipient MUST compile `m` from the
+tree's options and refuse a tree that also has plain `CLAIM`, `CLAIM^h`,
+`UPDATE`, `REWRITE_h` or `SPLIT` in any form. With one of these the
+operator, as `P`'s owner, can change or empty `P` without the recipient. `design/pending-receive.md` derives the
 construction; this section states the obligations.
 
 Each recipient holds one or more **receive pairs** in the dense profile:
@@ -3177,27 +3478,38 @@ recipient's, evictor `RECLAIM_KEY`, `evict_after` the window's deadline
 `T`) and a landing leaf `L` at the odd sibling (owner and exit key the
 recipient's, evictor `OPERATOR_KEY`). For each payment the recipient
 draws the preimage, the operator issues a `CLAIM^hm` voucher against `P`
-whose target is the landing leaf's settled level plus the payment, and
-the recipient releases the preimage only after verifying it. Then:
+whose level `Y` is `P`'s settled level less the payment, and
+the recipient releases the preimage only after verifying it. The
+**settled level** is `P`'s amount when the pair was funded, less every
+payment whose preimage has been released. Then:
 
-1. For every outstanding target `X` of a merge voucher against `P`, the
-   operator MUST keep `P.amount + L.amount − X ≥ DUST_MIN`, with both
-   amounts read from the same confirmed tree. A voucher that would drain
-   `P` exactly is blocked by any amount-only top-up, which leaves a
-   sub-dust residual (7.5.4 rule 3).
+1. The operator MUST fund `P` for the whole window before it signs the
+   first voucher, since it cannot add to `P` alone afterwards (the floor
+   rule of 9.5). Every level `Y` it signs MUST be 0 or at least `DUST_MIN`
+   (7.5.4 rule 3). A payment that does not fit needs a new body for `P`
+   with replacement vouchers (9.5), another pair, or settlement first.
+   Carve vouchers over `P`'s body draw on what a merge leaves, so together
+   they MUST NOT exceed the lowest level signed. Redeeming one changes
+   `P`'s body and voids its merge vouchers. The operator cannot replace
+   them until `P` has another body (9.5 rule 5).
 2. Before releasing a preimage the recipient MUST verify, against the
-   confirmed tree, that `P` is reclaimable and is `L`'s sibling, that
+   tree in its latest final state (9.5, 10.11), that `P` is reclaimable and
+   is `L`'s sibling, that
    `P.exit_key = L.owner_key = L.exit_key` is its own key, that `L` is
    not reclaimable, that neither `P` nor `L` has `seq = SEQ_FINAL`, that
-   the voucher verifies under `P.owner_key` over `tree_id`, the bodies of
-   `P` and `L` and the target `X` as they stand in that tree, that `X` is
-   `L`'s settled level plus the payment, that rule 1 holds for `X`, that
+   the voucher verifies under `P.owner_key` over `tree_id`, the body of
+   `P` as it stands in that tree and the level `Y`, that `Y` is at most
+   the lower of `P`'s settled level and its confirmed amount, less the
+   payment, that `Y` is 0 or at least `DUST_MIN`, that
    `T` is at least `Delta(q) + ε` away (`ε` at least one block, for
    detection and broadcast), and that `L`'s lease runs past
-   `T + Delta(q)`. It MUST release one preimage at a time per pair.
-3. Before `T − Delta(q) − ε` the operator SHOULD raise `L` to the settled
+   `T + Delta(q)`. It MUST release one preimage at a time per pair and none
+   during a quiet period of `P` (9.5), including the one after `P` is
+   created, and it MUST keep a leaf that meets 7.5.4 rule 2 at `L`'s position while it
+   relies on a voucher. It MAY change that leaf in any other way.
+3. Before `T − Delta(q) − ε` the operator SHOULD lower `P` to the settled
    level, by redeeming a merge voucher it signs itself or by a transfer
-   under 7.9 rule 8; if `L` has not reached it by then, the recipient
+   under 7.9 rule 8; if `P` still holds more by then, the recipient
    (or a tower holding the voucher and preimage) MUST redeem the latest
    voucher, acting no later than `T − Delta(q) − ε`, with `ε` at least
    one block for detection and broadcast.
@@ -3206,25 +3518,59 @@ the recipient releases the preimage only after verifying it. Then:
    confirmed, and MUST choose `T` so that the HTLC's expiry is at least
    `T + Delta(q)` plus the time it needs to settle the HTLC from a
    preimage published on-chain.
+5. Before `T`, a 7.9 rule 8 Transfer leaves a positive amount in `P`;
+   lowering `P` to `E_0` before `T` uses `CLAIM^m` or `CLAIM^hm` with
+   `Y = 0` (7.5.4 rule 4).
 
 ### 9.7 Data retention and proof maintenance
 
 Every transition publishes, in its witness, the full sibling path(s) it
-uses and the pre- and post-transition node(s). Consequently:
+uses and the pre- and post-transition node(s). Consequently, a participant
+or watchtower who holds `(leaf, path, r, outpoint, D, m, TreeOptions)` for
+the current tree output can update its state across every spend `tx'` of
+`outpoint` (at input 0) from `tx'`'s witness alone:
 
-* A participant who holds their leaf and sibling path for root `r_k` can
-  compute their path for `r_{k+1}` from the witness of the transition
-  `r_k → r_{k+1}` alone: the only sibling that can change is the ancestor of
-  the modified position at the level where the two paths diverge, and its
-  new value is derivable from the witness.
-* A participant who joined inside a grafted subtree additionally holds their
-  path within the subtree from the join flow (section 9.2).
+* **Cohort detach (`DETACH_h`, 7.10).** If `tx'` detaches the aligned
+  height-`h` subtree containing the participant's position, the participant's
+  host output moves to `vout[1]` of `tx'` at depth `h` under root `R_h` and
+  taptree `m_h` compiled from `TreeOptions` at depth `h` (or read from its
+  precomputed `(h, m_h, script_h, cb_h)` table, C.9.3), and its path becomes
+  the lower `h` entries of `path`. If `tx'` detaches a different cohort, the
+  participant stays in `vout[0]` at depth `D` and updates the single
+  divergence entry above height `h` from the emptied subtree node `E_h`.
+* **Single-step and sequential multi-step transitions (`EXIT_K`, `JOIN_h`,
+  `JOINK_K`, `UPDATE`, `CLAIM`, `SPLIT`, `RECLAIM_1`).** The follower folds
+  the transition's steps in execution order (`1..K`; source step then claim
+  step for `CLAIM` and `SPLIT`): at each step, if the step modifies the
+  participant's position it updates `leaf` (or marks it exited), and
+  otherwise it replaces the one entry of `path` where the participant's path
+  diverges from that step's path by the post-step ancestor node recomputed
+  from the witness. Processing all steps sequentially is required because a
+  two-step spend (`CLAIM`, `SPLIT`, `EXIT_2`, `JOINK_2`) can update two
+  distinct entries along a bystander's path in one transaction.
+* **Subtree and pair transitions (`EVICT_SUBTREE_h`, `REWRITE_h`,
+  `CLAIM^m`).** If the participant's position lies outside the modified
+  subtree (or sibling pair), only the single divergence ancestor above
+  height `h` (`1` for `CLAIM^m`) changes, and the witness gives the new
+  subtree (or pair) root from which that ancestor is recomputed. If the
+  participant's position lies inside a `REWRITE_h` cohort, the follower
+  expands the witness's `2^h` new elements against their old elements
+  (resolving 1-byte unchanged markers and 8-byte or `0xC0` amount-only
+  slots, 7.9) and recomputes the post-rewrite subtree directly, reading both
+  its updated `leaf` and its lower `h` path siblings from the published
+  subtree while levels `h .. D − 1` are unchanged.
+* A participant who joined inside a grafted subtree (`JOIN_h`) initializes
+  its `D`-level path by concatenating its `h`-level path within the subtree
+  from the join flow (section 9.2) with the `(D − h)`-level graft path.
 
-Participants MUST retain their current leaf and path and MUST process every
-spend of the tree output (or obtain the current path from the operator and
-verify it against the on-chain root). Participants that fall behind can
-always catch up from the chain: no data outside the blockchain and their own
-join-time proof is required to construct a valid `EXIT_1`.
+Participants MUST retain their current leaf, path, and `TreeOptions` (or
+precomputed detached taptree roots, scripts, and control blocks) and MUST
+process every spend of their current tree output (or obtain a fresh path
+from the operator and verify `fold` and depth/height bounds against the
+confirmed root). Participants that fall behind can always catch up by
+replaying the outpoint chain from the blockchain: no data outside the
+blockchain and their own join-time state is required to construct a valid
+`EXIT_1` in the parent or any detached child.
 
 A tower holding an exit authorisation (7.2 rule 7) maintains the leaf's
 path the same way and needs nothing from the owner to rebuild the exit
@@ -3271,17 +3617,23 @@ security considerations. Rules from Appendix C that bind the tree layer:
   with `EXIT_K^t` (7.2 rule 7) the owner MUST NOT give the exit
   authorisation of a leaf whose `evict_after` is in the future to the
   counterparty, which would bypass the lease (C.6.4), and SHOULD give it
-  only to the tower that holds its latest channel state (C.9.3);
+  only to the tower that holds its latest channel state, together with the
+  host tree's `TreeOptions` (or precomputed child scripts and control blocks
+  for `DETACH_h`, C.9.3);
 * a channel leaf MUST have `seq = SEQ_FINAL` (5.2), so that no voucher can
   be redeemed against the capacity its signed states commit to;
 * `evictor_key` SHALL be the counterparty's tree key, so eviction is the
   counterparty's force-close; a channel leaf that forwards or receives
   HTLCs SHALL set `evict_after = 0`, since the counterparty cannot enforce
   an HTLC on-chain before `evict_after`;
-* lease renewal and splicing are `UPDATE`s co-signed by owner and
+* lease renewal in place and splicing are `UPDATE`s co-signed by owner and
   operator; the channel identifier commits to `tree_id` (6.2) and to the
-  capacity epoch, so states of one lineage cannot be replayed in another
-  and states of an earlier capacity cannot be replayed after a splice.
+  capacity epoch (`epoch < 2^32 - 1`, never wrapping to `0`), a channel
+  reopened after a close to a plain leaf MUST use a fresh `nonce` or
+  `P_chan` (C.5.1, C.5.3), and a channel leaf MUST NOT be relocated across
+  slots in `REWRITE_h` without advancing `epoch` and rotating `exit_key`
+  (C.6.7), so states of one lineage, epoch or funding output cannot be
+  replayed against another.
 
 Intra-tree payments between channel leaves are ordinary HTLC or PTLC
 forwards through the operator and never touch the tree output; a tree of `N`
@@ -3367,26 +3719,32 @@ be secured SHOULD give its source leaf a lease that runs well past the
 vouchers' expected redemption; a `NUMS` evictor also secures them, at
 the cost to the operator's sweeps that 10.8 describes.
 
-`SPLIT` (7.5.2) is one more way for an issuer to advance `seq` and so void
-its own outstanding vouchers. It adds no capability: an owner could already
-do the same alone by redeeming a voucher issued to itself. A recipient's
-position is unchanged, and the `seq` increment `SPLIT` shares with `CLAIM`
-keeps the replay argument below intact, since no sequence of `SPLIT`s and
-`CLAIM`s returns a leaf to a byte string it held before. That argument
-rests on two rules the covenant does not enforce: `UPDATE` (7.4) and
-`REWRITE_h` (7.9) write `seq` as the owner and operator agree, so an owner
-who lowers its own `seq` with the operator's help can revive a voucher it
-issued (9.6 has the issuer never lower `seq`, and the loss is the
-issuer's own), and 5.2's rule that no two leaves share `(owner_key,
-nonce)` is what makes a redeemed source leaf unique. The formal model
-states both as hypotheses of its non-replay theorem (`voucher_no_replay`,
-formal/README.md).
+`SPLIT` (7.5.2) is one more way for an issuer to advance `seq` on a partial
+carve and so void its own outstanding vouchers. On partial carves
+(`claim_leaf.amount < source_leaf.amount`), the `seq` increment `SPLIT`
+shares with `CLAIM` keeps the replay argument below intact. On a full-drain
+`SPLIT` (`claim_leaf.amount == source_leaf.amount`), however, step 1 empties
+the source slot to `E_0` and step 2 lets the owner write `claim_leaf` at the
+same slot (or any empty slot) with any `seq` and zero operator signature,
+which can reset `seq` and revive old vouchers or exit authorisations signed
+for that `(owner_key, nonce)` (7.2 rule 7, 7.5.2; the loss is solely the
+owner's own, and `voucher_no_replay` excludes a carve leaf carrying the
+source identity at or below `src.seq`). Beyond full-drain `SPLIT`s, the
+replay argument rests on two rules the covenant does not enforce: `UPDATE`
+(7.4) and `REWRITE_h` (7.9) write `seq` as the owner and operator agree, so
+an owner who lowers its own `seq` with the operator's help can revive a
+voucher it issued (9.6 has the issuer never lower `seq`, and the loss is the
+issuer's own), and 5.2's rule that no two leaves share `(owner_key, nonce)`
+is what makes a redeemed source leaf unique. The formal model states these
+as hypotheses of its non-replay theorem (`voucher_no_replay`,
+`formal/README.md`).
 
 Both risks disappear for a **dedicated credit leaf**: a source leaf the
 issuer owns, whose `exit_key` is one recipient's, in a tree whose taptree
-carries `CLAIM^x` (7.5.3), `UPDATE^x` (7.4 rule 5) and `EXIT^=` (7.2 rule
-6), and carries `REWRITE_h^x` (7.9 rule 7) in place of `REWRITE_h` or no
-`REWRITE_h` at all. Over-issuance against such a leaf has no second
+carries `CLAIM^x` (7.5.3) in place of `CLAIM`, `UPDATE^x` (7.4 rule 5) in
+place of `UPDATE`, and `EXIT^=` (7.2 rule 6), carries `REWRITE_h^x` (7.9
+rule 7) in place of `REWRITE_h` or no `REWRITE_h` at all, and omits `SPLIT`
+and `DETACH_h`. Over-issuance against such a leaf has no second
 victim, since every voucher pays the same recipient, who can watch the
 leaf's amount in the tree. Voiding needs the leaf's body to change (7.5),
 and every transition that could change it now requires the exit key:
@@ -3395,9 +3753,14 @@ leaving pays the whole balance to that key. The one change the issuer can
 make alone, an amount-only increase under 7.9 rule 3, leaves the body as
 it is and so voids nothing: the recipient's latest voucher redeems
 against the raised balance. Eviction also pays the whole balance to the
-exit key, so it voids nothing the recipient is owed. Only `SPLIT`
-remains, and a tree hosting credit leaves SHOULD omit it from the
-taptree. The recipient's remaining exposure is the issuer's liveness,
+exit key, so it voids nothing the recipient is owed. Omitting `SPLIT` blocks
+an issuer-only carve or full-drain `seq` reset; omitting `DETACH_h` blocks
+an operator-only detach of a completely occupied cohort (7.10), which would
+otherwise leave zero empty slots in the detached child and freeze every
+partial-balance `CLAIM^x` voucher (`claim.amount < src.amount`, 7.5 rule 3,
+`Voucher.canRedeem_iff`). If `m` does carry `DETACH_h`, only full-balance
+vouchers (`claim.amount == src.amount`, reusing the drained source slot)
+remain immune to a full-cohort detach. The recipient's remaining exposure is the issuer's liveness,
 that is, a provider that stops issuing, plus one freeze the issuer can
 cause and not profit from: a top-up by less than `DUST_MIN` of a leaf
 whose latest voucher draws the whole balance leaves a sub-dust residual,
@@ -3406,11 +3769,15 @@ reissues. The balance is not lost, since every path the issuer can take
 alone still pays it to the recipient, but it is frozen at the issuer's
 discretion for as long as the issuer leaves it so.
 
-A plain `REWRITE_h` beside these variants reopens the voiding path: 7.9
+A plain `REWRITE_h` (or plain `CLAIM`, `UPDATE` or `SPLIT`) beside these
+variants reopens the voiding path: 7.9
 rule 3 asks only for the owner's and the operator's signatures, which
 the issuer holds, so the issuer could rewrite the leaf down to 1 sat
 and take the rest as the free decrease of 7.9 rule 6. A recipient MUST
 therefore verify from `m` that the taptree carries no plain `REWRITE_h`
+(`TreeOptions` MUST replace `REWRITE_h` with `REWRITE_h^x`, never co-emitting
+both, 7.9 rule 7), no plain `CLAIM` or `UPDATE`, no `SPLIT`, and (unless
+relying solely on full-balance vouchers) no `DETACH_h`
 before treating a credit leaf as covered by the preceding paragraph.
 
 A credit leaf that receives over Lightning sits behind an inbound HTLC
@@ -3483,7 +3850,9 @@ verified `m` for output 0. Implementations that replace `PROLOGUE` MUST
 preserve this property; using `OP_INTERNALKEY` to check only `r` is
 insufficient.
 
-The CCV tier has no `PROLOGUE`: its `CHECK_INPUT` call binds the old root
+The CCV tier replaces `PROLOGUE` with `PROLOGUE_CCV` (`<SEL_CURR_INPUT>
+OP_TX OP_0 OP_NUMEQUALVERIFY`, enforcing 7.1 rule 1): its `CHECK_INPUT`
+call binds the old root
 to the input under the input's *own* taptree (the `-1` special value), so
 the script set is authenticated natively and the witness carries neither
 `r` nor `m`. The property is preserved by construction; a CCV-tier
@@ -3522,11 +3891,26 @@ Bitcoin Core policy); at most 64 under cluster mempool, which Bitcoin Core
 31.0 (April 2026) shipped in place of the chain limits and which bounds
 the size and count of the connected component the tree's chain belongs
 to, the old limits remaining only for wallet coin selection; a deployment
-MUST assume the lower of what its relay peers enforce; and as low as 1 once any participant attaches
-unconfirmed descendants to a payout or change output, which every
-transition leaves free. `beta` is economic: it is bounded by the
+MUST assume the lower of what its relay peers enforce. `kappa` can fall to
+1: a participant can attach a large unconfirmed descendant (up to about
+99 kvB) to a free payout or change output it controls of an `nVersion = 2`
+transition, fill Bitcoin Core's 101 kvB descendant or cluster size limit
+and block mempool children of `vout[0]` until that transition confirms.
+`beta` is economic: it is bounded by the
 adversary's fee budget against the honest bid and by nothing else, so
-without a bound on it a unilateral exit is a fee auction. Under [C] an
+without a bound on it a unilateral exit is a fee auction.
+
+**Pinning consumes `beta`.** The output that carries the descendant has to
+be the adversary's, so the pinned transition is normally one the adversary
+made, and it spends the tree output ahead of the honest one. Each such
+transition MUST be counted in `beta`; `kappa = 1` with `beta = 0` does not
+describe the attack. A pin also lasts until the pinned transition confirms
+or is replaced. An adversary can give it a low fee rate, and replacing it
+costs at least the fees of everything evicted with it plus the relay
+increment. `Delta_L` MUST therefore cover the time to confirm or replace
+the slowest transition ahead of the honest one, not only the honest one's
+own confirmation. For a party that cannot pay for the replacement, `Delta_L`
+has no bound and neither does the formula below. Under [C] an
 honest transition with `q` honest transitions queued ahead of it takes
 effect within
 
@@ -3534,8 +3918,8 @@ effect within
 Delta(q) = Delta_L · (ceil((beta + q) / kappa) + 1)
 ```
 
-blocks, where `Delta_L` is the latency of one confirmation at the chosen
-fee rate. Nothing in the bound depends on the tree's membership `N`, which
+blocks, where `Delta_L` is the latency of one confirmation, or of one
+replacement and confirmation, of any transition counted in the bound. Nothing in the bound depends on the tree's membership `N`, which
 a corrupt operator controls by grafting. Appendix C.4.4 consumes
 `Delta(q)` as `G_exit`, and the cell "cannot delay" of 10.1 means this
 bound and nothing stronger.
@@ -3545,10 +3929,11 @@ a tree drains 25 single-leaf exits per block, so 10,000 leaves leaving at
 once take about 400 blocks; `EXIT_K` raises the rate only for parties who
 cooperate. That throughput is a cooperative-case figure, not a guarantee.
 TRUC (BIP-431) is not an option for transitions, since it caps an
-unconfirmed chain at two transactions and the chain is the throughput;
-pinning by a low-fee-rate ancestor on the fee input, or by descendants
-hung off a payout or change output, is outside what [C] models and is
-mitigated by policy (package relay, anchors), not by the scripts.
+unconfirmed chain at two transactions and the chain is the throughput.
+Descendant pinning enters [C] through `kappa`, `beta` and `Delta_L` as
+above. Pinning by a low-fee-rate ancestor on the fee input is outside what
+[C] models. Policy (package relay, anchors) mitigates both; the scripts
+do not.
 
 Operators SHOULD size each tree by exit throughput rather than by depth,
 and SHOULD shard a deployment into several trees when the time to drain
@@ -3589,26 +3974,58 @@ rather than size every tree for the worst case in advance.
   empty `PADZ` pad, which the compare alone accepts against any source
   lease. The leaf it plants keeps its evictor and can never be evicted,
   since `OP_CHECKLOCKTIMEVERIFY` fails on the negative operand (8.6).
-  `evict_after` where it is only consumed by `OP_CHECKLOCKTIMEVERIFY`
-  (`EXIT_K`, `EVICT_SUBTREE_h`) and `seq` keep `PADZ` alone: there the
-  negative operand fails by itself, and `seq`'s `CScriptNum` reading is
-  what 5.1 and 7.5 rule 2 describe.
-* `PAD8` produces a 10-byte string for values of 2^64 or more, so the hash
+  `NONNEG` MUST likewise guard `seq_num` in `0xC0` `carve_source` (`CLAIM`,
+  `CLAIM^h`, `CLAIM^x`, `CLAIM^hx`, `SPLIT`) before `PADZ` and `OP_1ADD`:
+  without it, any `src.seq` whose `le32` encoding has trailing zero bytes
+  and bit 7 set on its top non-zero byte (such as `src.seq = 129`,
+  `le32(129) = 81 00 00 00`, or `src.seq = 130`, `82 00 00 00`) matches a
+  negative `CScriptNum` (`0x81 = -1` or `0x82 = -2` with a 3-byte zero pad),
+  letting `OP_1ADD` reset `new_src.seq` to `0` or decrement `130` back to
+  `129` while preserving `body(src)`'s keys and `nonce`, reviving spent
+  vouchers (`Encoding.padz_scriptNum_neg_seq`, `Encoding.padz_scriptNum_nonneg`).
+  `NONNEG` MUST guard the level `Y` of `CLAIM^m` and `CLAIM^hm` too, for
+  negative zero: the bytes `00 80` are the number 0 and, padded, the
+  `le32` of 32,768, so without it a voucher that leaves 32,768 sat in the
+  source could be redeemed as one that leaves nothing. `MINIMALDATA`
+  rejects those bytes, but it is relay policy and a miner can include
+  them. The `DUST_MIN` rule stops a negative `Y` but allows zero
+  (`Script.mergeStep_negative_zero_drains`, `tools/test_guards.py`).
+  `NONNEG` MUST guard `evict_after` before `OP_CHECKLOCKTIMEVERIFY` as
+  well (`EXIT_K`, `EVICT_SUBTREE_h`, `RECLAIM_1`, the reclaim branch of
+  `REWRITE_h` rule 8). BIP-65 rejects negative operands but not a negative
+  zero, and below 500,000,000 three heights have one: 128 (`80`), 32,768
+  (`00 80`) and 8,388,608 (`00 00 80`). Up to 0.16.0 the scripts used
+  `PADZ` alone here. A witness with one of those encodings passed the
+  lock-time check as 0 and still matched the leaf's field. So, if a miner
+  included the transaction in spite of `MINIMALDATA`, a leaf with one of
+  those deadlines could be evicted or reclaimed at any time. `0xC2`
+  numbers are unsigned and are not affected
+  (`script/numeric_test.go`, `tools/test_guards.py`).
+* `PAD8` (`<2^64> OP_ADD`) produces either a 9-byte string ending in a high
+  byte `>= 0x02` (for `2^64 <= n < 255 * 2^64`) or a string of 10 or more
+  bytes (for `n >= 255 * 2^64`), never `le64(m) || 0x01`, so the hash
   preimage differs from any honestly built node and the proof fails; in
   addition every sum is monotone non-decreasing up the path and the final
   sum MUST equal an 8-byte transaction amount (`CHECK_OLD`, `FINAL`).
-  `LE64` (used once, in `CLAIM`) truncates, but its input is a difference
-  of two 8-byte amounts and cannot exceed 2^64.
+  `LE64` truncates. In `CLAIM` its input is a difference of two 8-byte
+  amounts. In `CLAIM^m` and `CLAIM^hm` it is the target's new amount,
+  which is at most the old pair's sum and so at most the input amount
+  (7.5.4 rule 5). Neither can reach 2^64.
 * `sc` elements MUST be exactly 41 bytes and leaves exactly 116 bytes; the
   scripts check both, so no field can be shifted.
 * `evict_after` is compared by `OP_CHECKLOCKTIMEVERIFY`, which also fails if
   the lock-time types differ; since `evict_after < 500,000,000`, eviction
-  transactions MUST use height-based `nLockTime`.
+  transactions MUST use height-based `nLockTime`. Because `JOIN`, `UPDATE`
+  and `REWRITE_h` do not check `evict_after < 500,000,000` in script,
+  off-chain join and update validators MUST enforce `evict_after <
+  500,000,000` (5.2, 9.2, 9.5).
 
 ### 10.7 Signature coverage
 
 Owner, evictor and operator signatures are ordinary `OP_CHECKSIG(VERIFY)`
-over the transaction. `EXIT` signatures MUST use `SIGHASH_DEFAULT` or
+over the transaction: the reference scripts do not inspect signature length
+or byte 65 (`hash_type`), so hash-type coverage is a signer-side requirement
+rather than a consensus check. `EXIT` signatures MUST use `SIGHASH_DEFAULT` or
 `SIGHASH_ALL` (section 7.2): with `SIGHASH_NONE` or `SIGHASH_SINGLE` the
 payout amount, which the covenant only bounds from above for owner exits,
 could be lowered by anyone relaying the transaction. `ANYONECANPAY` is
@@ -3616,7 +4033,9 @@ harmless and useful for adding a fee input later. `SPLIT` signatures carry
 the same requirement (7.5.2) for a stronger reason: output 0 is the only
 place the new leaf's contents reach the signature, so a signature that
 skipped it would let a relayer substitute its own leaf for the recipient's.
-`JOIN` and `UPDATE` signers SHOULD use `SIGHASH_DEFAULT`; change outputs
+`JOIN`, `UPDATE`, `CLAIM^x`, `REWRITE_h` and `RECLAIM_1` signers MUST
+likewise use `SIGHASH_DEFAULT` or `SIGHASH_ALL` (with `SIGHASH_DEFAULT`
+RECOMMENDED whenever all inputs are known at signing); change outputs
 are never constrained by script.
 
 Leaf keys are checked by `lift_x` at signature verification; a leaf with an
@@ -3745,9 +4164,9 @@ a figure that appears in more than one place is the same figure:
   several small elements (over 160 items); a MID sweep at `h = 6` has
   about 950 items, 955 WU of prefixes. Measured against the model, the
   owner `EXIT_1` rows are FULL dense 1,030 vB (model 1,020), FULL sparse
-  `D = 32` 1,648 (1,637), MID dense 1,398 (1,355), MID sparse `D = 31`
-  2,896 (2,819), MIN dense 1,518 (1,473), CCV dense 918 (908) and CCV
-  sparse 1,535 (1,525). The prefixes are omitted the same way from every
+  `D = 32` 1,648 (1,637), MID dense 1,399 (1,356), MID sparse `D = 31`
+  2,897 (2,820), MIN dense 1,525 (1,480), CCV dense 919 (909) and CCV
+  sparse 1,537 (1,527). The prefixes are omitted the same way from every
   row here, in `spec/fee-analysis.md` and in the paper, so the
   comparisons between rows stand; the absolute figures are about 1% low
   in FULL and CCV and about 3% low in MID and MIN. The transaction-tree
@@ -3765,8 +4184,8 @@ a figure that appears in more than one place is the same figure:
 | sparse | 32 | 2^32 | 5,147 | 244 + 41·k | 6,176 (N = 2^16, measured) | 7,122 | 1,781 |
 | sparse | 64 | 2^64 | 9,499 | 244 + 41·k | ≈ 10,530 (N = 2^16) | ≈ 11,470 | ≈ 2,870 |
 | sparse | 256 | 2^256 | 35,611 | 203 + 41·k | ≈ 36,600 (N = 2^16) | ≈ 37,550 | ≈ 9,390 |
-| dense, CCV tier | 16 | 65,536 | 1,716 | 838 | 2,683 | 3,629 | 908 |
-| sparse, CCV tier | 32 | 2^32 | 4,762 | 180 + 41·k | ≈ 5,730 (N = 2^16) | ≈ 6,670 | ≈ 1,670 |
+| dense, CCV tier | 16 | 65,536 | 1,722 | 838 | 2,689 | 3,635 | 909 |
+| sparse, CCV tier | 32 | 2^32 | 4,768 | 180 + 41·k | ≈ 5,730 (N = 2^16) | ≈ 6,680 | ≈ 1,670 |
 
 Sparse witness sizes are a formula in `k`, the number of non-empty
 siblings on the path, which is about `log2 N` for `N` members; the
@@ -3778,18 +4197,18 @@ member's path has `k = 16` and a 900-byte witness, and runs the exit in
 the simulator (the six-leaf exit is 1,637 vB at the same depth).
 
 The CCV-tier rows (section 4.6) replace the `TREE_SPK` recomputations
-with `OP_CHECKCONTRACTVERIFY` calls: about 390 script bytes and 64
+with `OP_CHECKCONTRACTVERIFY` calls: about 380 script bytes and 64
 witness bytes saved per `EXIT_1` against FULL at `D = 16`, and no EC-ops
 dependency. The `r` and `m` witness elements are gone entirely. Each CCV
 call charges one sigcheck-equivalent (500,000 varops, [A-6]); an
 `EXIT_1` makes two calls, within the same budget headroom as the FULL
 tier's two `TREE_SPK` recomputations. A CCV `CLAIM` at `D = 16` (dense)
-measures 3,490 / 1,626 bytes against FULL's 3,877 / 1,690; with `CLAIM^h`,
-the exit-consent forms `CLAIM^x` and `CLAIM^hx` (7.5.3; 3,497 / 1,690 and
-3,505 / 1,722) and the tower-delegable `EXIT_K^t` (7.2 rule 7; 1,826 /
+measures 3,496 / 1,626 bytes against FULL's 3,877 / 1,690; with `CLAIM^h`,
+the exit-consent forms `CLAIM^x` and `CLAIM^hx` (7.5.3; 3,503 / 1,690 and
+3,511 / 1,722) and the tower-delegable `EXIT_K^t` (7.2 rule 7; 1,832 /
 838 at `D = 16`) it is one of the CCV scripts that need
-`OP_CHECKSIGFROMSTACK` (4.6). The MID `CLAIM^x` measures 6,530 / 1,901
-against its `CLAIM` at 6,526 / 1,840 (8.6.3).
+`OP_CHECKSIGFROMSTACK` (4.6). The MID `CLAIM^x` measures 6,534 / 1,901
+against its `CLAIM` at 6,530 / 1,840 (8.6.3).
 
 The transaction weight column adds the 946 WU skeleton of the model
 above. In the dense profile each level costs 129 WU regardless of
@@ -3869,11 +4288,11 @@ subtrees with a common lease expiry: the operator can then both add a
 cohort in one constant-shape transaction and remove it in one
 transaction per cohort.
 
-The MID tier's sweep (8.7) measures 4,169 / 1,157, 7,977 / 2,417 and
-24,169 / 7,461 bytes of script / witness data for `h = 2, 4, 6` on the
+The MID tier's sweep (8.7) measures 4,185 / 1,157, 8,041 / 2,417 and
+24,425 / 7,461 bytes of script / witness data for `h = 2, 4, 6` on the
 same cohorts, about 1.5 times FULL's script and 1.1 to 1.2 times its
 witness: about 620 WU of witness per leaf at `h = 6` against FULL's 445.
-A full 32-leaf `EVICT_SUBTREE_5` measures 13,321 / 4,907 bytes (about
+A full 32-leaf `EVICT_SUBTREE_5` measures 13,449 / 4,907 bytes (about
 570 WU per leaf). The 1,000-element stack limit caps a MID sweep at
 `D = 16` to 54 occupied positions (4.5), so a full 64-leaf cohort takes
 two `EVICT_SUBTREE_5` spends.
@@ -3943,22 +4362,22 @@ per changed leaf against FULL's 151 at `h = 6`).
 
 The CCV tier's rewrite (4.6, 8.9) is each numerics' machine with the
 exit payout as one `CHECK_OUTPUT|DEDUCT` call, 4 bytes longer than the
-P2TR compare it replaces, and the fixed part 377 bytes shorter under
-`0xC2` and 360 under `0xC0` (`PROLOGUE` and the key arithmetic of
-`FINAL` gone, the 8-byte output-0 mode flag of 4.6 added), with `r` and
+P2TR compare it replaces, and the fixed part 371 bytes shorter under
+`0xC2` and 357 under `0xC0` (the key arithmetic of `PROLOGUE` and
+`FINAL` gone, `PROLOGUE_CCV` and the output-0 mode flag of 4.6 added), with `r` and
 `m` gone from the witness. Under `0xC2`
-`REWRITE_2/4/6` measure 2,482 / 1,464, 5,471 / 4,035 and 18,115 /
-14,040 bytes on the mixed cohorts (`REWRITE_X_4` 5,769 / 4,611), and the
+`REWRITE_2/4/6` measure 2,488 / 1,464, 5,477 / 4,035 and 18,121 /
+14,040 bytes on the mixed cohorts (`REWRITE_X_4` 5,775 / 4,611), and the
 per-leaf figures are FULL's to within a few vB: 340, 196 and 164 vB per
-exiting leaf at `h = 2, 4, 6` (1,358, 3,141 and 10,506 vB), 150 per
-changed leaf for a rewrite of every balance at `h = 6` (9,610 vB), 170
-per changed leaf and 135 per position on the mixed cohort (8,652 vB).
-Under `0xC0` it is MID's rewrite less the same: `REWRITE_2/4` 4,703 /
-1,578 and 11,260 / 4,372 (`REWRITE_X_4` 11,420 / 4,948), and at `h =
+exiting leaf at `h = 2, 4, 6` (1,360, 3,143 and 10,507 vB), 150 per
+changed leaf for a rewrite of every balance at `h = 6` (9,611 vB), 170
+per changed leaf and 135 per position on the mixed cohort (8,653 vB).
+Under `0xC0` it is MID's rewrite less the same: `REWRITE_2/4` 4,706 /
+1,578 and 11,263 / 4,372 (`REWRITE_X_4` 11,423 / 4,948), and at `h =
 5`, the largest height a full cohort fits under the stack limit here as
-in MID (4.5), a 32-leaf mass exit 20,290 / 6,787 (8,371 vB, 262 per
-leaf against MID's 264) and a rewrite of every balance 20,290 / 10,723
-(7,979 vB, 249 per changed leaf against MID's 252).
+in MID (4.5), a 32-leaf mass exit 20,293 / 6,787 (8,372 vB, 262 per
+leaf against MID's 264) and a rewrite of every balance 20,293 / 10,723
+(7,980 vB, 249 per changed leaf against MID's 252).
 
 `DETACH_h` (section 7.10) caches the shared path across transactions. At
 `D = 16`, `h = 8` it costs 1,548 bytes of script and 497 of witness,
@@ -3968,7 +4387,7 @@ skeleton's payout slot is its second tree output), and every later
 above, 762 vB instead of 1,020, so it pays for itself at the fourth exit;
 a cohort of 256 that all leave alone saves about a quarter. Its larger
 effect is on throughput (10.5), not bytes. Under CCV the same detach
-measures 973 / 433 bytes (`0xC2`) and 1,628 / 470 (`0xC0`), 621 and
+measures 979 / 433 bytes (`0xC2`) and 1,631 / 470 (`0xC0`), 622 and
 794 vB on the model, and the exits from the detached tree cost the CCV
 depth-8 figures; under MID it measures 2,174 / 534 bytes (8.10), 946 vB
 on the model, and the exits from the detached tree cost the MID depth-8
@@ -4036,8 +4455,8 @@ balances at 1 to 250 sat/vB. Headlines, FULL dense `D = 16` (1,020 vB):
 | 250 sat/vB | 255,000 sat | 25,500,000 sat | 2,550,000 sat |
 
 Depth moves the cost little (762 vB at `D = 8`, 1,149 vB at `D = 20`);
-tier and profile move it more (MID +33%, MIN +44% on the model; +36% and
-+47% on the serialised transactions of `spec/scripts/weights.md`; sparse
+tier and profile move it more (MID +33%, MIN +45% on the model; +36% and
++48% on the serialised transactions of `spec/scripts/weights.md`; sparse
 1.7 to 2.8 times at `N = 2^16`): one tier step costs as much as 10 to 14 levels of
 depth. The FULL-tier endogenous fee option saves a constant 99 vB.
 Batching lowers the cost of a second exit in the same transaction to
@@ -4151,13 +4570,13 @@ exits in a batch" as `EXIT_K` (section 13).
     model of section 11; the witness carries one 40-byte sibling per
     occupied level, so a full dense depth-16 tree costs about 520 vB
     (the simulator's model: depth 16, 16 occupied levels), against
-    1,716 / 838 (908 vB) for CCV and 2,101 / 902 (1,020 vB) for FULL, and
+    1,722 / 838 (909 vB) for CCV and 2,101 / 902 (1,020 vB) for FULL, and
     the sparse profile stops costing more than the dense one. The scaling
     page and `design/native-opcodes.md` use a different model, a
     key-addressed tree at depth 64 with 65,536 members, in which the same
     exit is 541 vB (`381 + 10k`, `k` the occupied levels). `design/native-opcodes.md` specifies the
     hypothetical semantics and `tools/layertree_msu.py` measures them
-    behind the simulator's `hypothetical=True` flag (222 checks,
+    behind the simulator's `hypothetical=True` flag (244 checks,
     `tools/test_msu.py`). It is not a tier and never enters
     `all_scripts()` or the golden vectors: this document composes opcodes
     that have been proposed and proposes none.
@@ -4180,9 +4599,10 @@ exits in a batch" as `EXIT_K` (section 13).
   tier generators (section 4.5) with their witness helpers; `tools/test_mid.py`
   and `tools/test_min.py` execute them under tapleaf-`0xC0` semantics
   (including the `MINIMALDATA` policy checks that caught two non-minimal
-  operands during development), 1,391 and 57 checks respectively; the MID
-  checks include both `SEQ_FINAL` candidates, showing that `0xFFFFFFFF`
-  *is* claimable under `CScriptNum` and `0x7FFFFFFF` is not, the voucher
+  operands during development), 1,459 and 70 checks respectively; the MID
+  checks include `SEQ_FINAL` (`0x7FFFFFFF`) and negative-`seq_num` carve
+  rejection under `NONNEG` (10.6: `seq = 129` and `seq = 130` with negative
+  `CScriptNum` witnesses fail, as does `0xFFFFFFFF`), the voucher
   binding of `CLAIM` and `CLAIM^h` (a wrong signer, a voucher signed for
   another `tree_id` and a voucher over `m` all fail; a voucher signed
   before an amount-only top-up of the source redeems afterwards, for its
@@ -4436,12 +4856,12 @@ exits in a batch" as `EXIT_K` (section 13).
   fail, the same raise signed and an amount-only decrease beside an exit
   succeed; the reclaim form's R3 transfer encoded with two amount-only
   elements passes and its unbalanced, right-hand and ordinary-leaf variants
-  fail), 1,610 checks in total (including the `OP_LEFT` and `OP_RIGHT` edge cases and the exit of a member of a sparse tree of 65,536 real leaves). Run: `python3 tools/test_scripts.py`; `--subtree` adds the
+  fail), 1,680 checks in total (including the `OP_LEFT` and `OP_RIGHT` edge cases and the exit of a member of a sparse tree of 65,536 real leaves). Run: `python3 tools/test_scripts.py`; `--subtree` adds the
   `h = 6` sweep and rewrite, `--rewrite` prints the size table of 11.
 * `tools/test_ccv.py` — executes every CCV-tier script in both profiles
   and both numerics: `0xC2` at dense `D = 4`/`16` and sparse `D = 8`/`32`,
   and `0xC0` at dense `D = 4`/`16` and sparse `D = 31` (the MID tier's
-  `25 ≤ D ≤ 31` limit applies, 4.5), 4,295 checks in total: the positive owner,
+  `24 ≤ D ≤ 31` limit applies, 4.5), 4,459 checks in total: the positive owner,
   evictor and terminal exits, subtree and single-leaf joins, batched
   joins, `UPDATE` and `EXIT_2`, cohort sweeps (`EVICT_SUBTREE_1/2` at
   `D = 4` and `EVICT_SUBTREE_2/4/6` at `D = 16`, in both numerics, over
@@ -4599,6 +5019,26 @@ exits in a batch" as `EXIT_K` (section 13).
   reference script set, all are
   excluded from the `FULL/D/D4` taptree root, which therefore does not move
   when a variant is added.
+* `tools/test_options.py` — compiles every option set in each tier that
+  has the options and requires that no set with a consent option also has
+  a script that skips the exit key's consent (516 checks).
+* `tools/test_guards.py` — removes one check at a time from a compiled
+  script. The attack the check stops, complete and correctly signed, must
+  succeed without it and fail against the script as compiled: `NONNEG` on
+  `seq`, on the merge level and before every `0xC0` lock-time check, the
+  input 0 prologue and MIN's size checks (1,113 checks).
+* `tools/test_conformance.py` — compares the reference code with
+  independent versions of its rules: the positions `0xC0` can use, the
+  reclaim form's branches, number and opcode edges, and BIP-341's hash
+  types (675 checks).
+* `formal/tla/` and `formal/p/` — TLA+ models of merge vouchers, the
+  source's co-signed writes (9.5) and `chan_id` reuse, and P models of
+  time, signing, towers, pinning, sighashes and anchors. Each has a
+  `check.py` that runs every case. A case with a needed rule removed must
+  break the property named for it.
+* `formal/obligations.json` — who enforces each assumption of the Lean
+  model, who loses if it fails, and the evidence or the risk accepted;
+  `formal/check_obligations.py` checks it.
 * `formal/` — a Lean 4 model of sections 5, 7 and 10.2 (core library only,
   `lake build`): the tree, `fold` and the transition rules as relations,
   with machine-checked proofs of completeness (`fold_path`), update

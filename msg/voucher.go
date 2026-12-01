@@ -51,7 +51,9 @@ func (v *Voucher) Msg() [32]byte {
 	return tree.VoucherMsg(v.TreeID, &v.SourceLeaf, &v.ClaimLeaf)
 }
 
-// Sign signs the voucher with priv, which must own SourceLeaf.OwnerKey.
+// Sign signs the voucher with priv, which must own SourceLeaf.OwnerKey. It
+// keeps no record, so an owner that also signs merge vouchers must use
+// txn.FloorLedger.SignCarveVoucher instead (spec 9.5).
 func (v *Voucher) Sign(priv *btcec.PrivateKey) error {
 	xOnly := schnorr.SerializePubKey(priv.PubKey())
 	if !bytes.Equal(xOnly, v.SourceLeaf.OwnerKey[:]) {
@@ -120,22 +122,17 @@ func (v *Voucher) Encode(w io.Writer) error {
 }
 
 // Decode deserializes a voucher from a TLV stream produced by Encode. It
-// reads at most maxVoucherLen bytes of r.
+// reads at most maxVoucherLen bytes of r, zeros v on entry, and requires
+// every mandatory record.
 func (v *Voucher) Decode(r io.Reader) error {
-	var (
-		treeID [32]byte
-		sig    [64]byte
-	)
-
-	err := decodeLimited(r, maxVoucherLen, voucherRecords(
-		&treeID, &v.SourceLeaf, &v.ClaimLeaf, &sig,
+	*v = Voucher{}
+	var tmp Voucher
+	err := decodeChan(r, maxVoucherLen, "Voucher", voucherRecords(
+		&tmp.TreeID, &tmp.SourceLeaf, &tmp.ClaimLeaf, &tmp.Sig,
 	))
 	if err != nil {
 		return err
 	}
-
-	v.TreeID = treeID
-	v.Sig = sig
-
+	*v = tmp
 	return nil
 }

@@ -72,8 +72,8 @@ inductive Trans (d : Nat) : Type
   /-- `DETACH_h` of the subtree at `p`; this is the parent's side, output 0 (7.10). -/
   | detach {h : Nat} (p : Pos d h)
   /-- `CLAIM^m` or `CLAIM^hm` at the pair `c`, source `src` on side `b`,
-  raising the target `tgt` on the other side to `X` (7.5.4). -/
-  | merge (c : Pos d 1) (b : Bool) (src tgt : Leaf) (X : Nat)
+  lowered to `Y`, with the target `tgt` on the other side (7.5.4). -/
+  | merge (c : Pos d 1) (b : Bool) (src tgt : Leaf) (Y : Nat)
   /-- `RECLAIM_1` of the reclaimable leaf `l` at `p`, in a transaction with
   lock time `lockTime` (7.11). -/
   | reclaim (p : Pos d 0) (l : Leaf) (lockTime : Nat)
@@ -106,10 +106,10 @@ structure CarvePre (π : Params) {d : Nat} (t : Tree d) (p₁ p₂ : Pos d 0) (s
 /-- What a merge needs of the tree: the source at its side of the pair,
 the target at the other, and the rules of 7.5.4 (`merge_sound`). -/
 structure MergePre (π : Params) {d : Nat} (t : Tree d) (c : Pos d 1) (b : Bool) (src tgt : Leaf)
-    (X : Nat) : Prop where
+    (Y : Nat) : Prop where
   src_at : t.get (c.pairAt b) = some src
   tgt_at : t.get (c.pairAt (!b)) = some tgt
-  ok : MergeOk π src tgt X
+  ok : MergeOk π src tgt Y
 
 namespace Trans
 
@@ -125,7 +125,7 @@ def apply : {d : Nat} → Trans d → Tree d → Tree d
   | _, .evictSubtree p, t => t.setSub p (Tree.empty _)
   | _, .rewrite p new, t => t.setSub p new
   | _, .detach p, t => t.setSub p (Tree.empty _)
-  | _, .merge c b src tgt X, t => mergeTree t c b src tgt X
+  | _, .merge c b src tgt Y, t => mergeTree t c b src tgt Y
   | _, .reclaim p _ _, t => t.set p none
 
 /-- The conditions the script enforces on the current tree. Signatures and
@@ -142,7 +142,7 @@ def Pre (π : Params) : {d : Nat} → Trans d → Tree d → Prop
   | _, .evictSubtree _, _ => True
   | _, .rewrite _ _, _ => True
   | _, .detach _, _ => True
-  | _, .merge c b src tgt X, t => MergePre π t c b src tgt X
+  | _, .merge c b src tgt Y, t => MergePre π t c b src tgt Y
   | _, .reclaim p l lockTime, t =>
     t.get p = some l ∧ π.Reclaimable l ∧ l.evictAfter ≤ lockTime
 
@@ -189,11 +189,11 @@ def CarveLeaf (P : Leaf → Prop) : {d : Nat} → Trans d → Prop
   | _, _ => True
 
 /-- `P` holds of the two leaves a merge writes: the target at its new
-amount and the source's residual, if any. Both keep their bodies, so
+amount and what is left of the source, if anything. Both keep their bodies, so
 every predicate on the fields other than `amount` passes by itself. -/
 def MergeLeaves (P : Leaf → Prop) : {d : Nat} → Trans d → Prop
-  | _, .merge _ _ src tgt X =>
-    P { tgt with amount := X } ∧ ∀ l, mergedSource src (X - tgt.amount) = some l → P l
+  | _, .merge _ _ src tgt Y =>
+    P (mergedTarget src tgt Y) ∧ ∀ l, mergedSource src Y = some l → P l
   | _, _ => True
 
 end Trans
@@ -338,19 +338,19 @@ theorem apply_total {π : Params} {d : Nat} (x : Trans d) (t : Tree d)
     have he := Tree.total_empty k
     simp only [apply, removed, added] at *
     omega
-  | merge c b src tgt X =>
-    have hpre : MergePre π t c b src tgt X := hpre
+  | merge c b src tgt Y =>
+    have hpre : MergePre π t c b src tgt Y := hpre
     have hne := Pos.pairAt_ne c b
-    have h₁ := Tree.total_set t (c.pairAt b) (mergedSource src (X - tgt.amount))
+    have h₁ := Tree.total_set t (c.pairAt b) (mergedSource src Y)
     have h₁' := Tree.total_getSub_of_get t _ (some src) hpre.src_at
-    have h₂ := Tree.total_set (t.set (c.pairAt b) (mergedSource src (X - tgt.amount)))
-      (c.pairAt (!b)) (some { tgt with amount := X })
-    have hg : (t.set (c.pairAt b) (mergedSource src (X - tgt.amount))).get (c.pairAt (!b)) =
+    have h₂ := Tree.total_set (t.set (c.pairAt b) (mergedSource src Y))
+      (c.pairAt (!b)) (some (mergedTarget src tgt Y))
+    have hg : (t.set (c.pairAt b) (mergedSource src Y)).get (c.pairAt (!b)) =
         some tgt := by rw [Tree.get_set_ne _ _ _ _ hne]; exact hpre.tgt_at
     have h₂' := Tree.total_getSub_of_get _ _ _ hg
-    have hc := mergedSource_total src (X - tgt.amount) hpre.ok.draw_le
-    have hr := hpre.ok.raise
-    simp only [apply, mergeTree, removed, added, Tree.total] at *
+    have hc := mergedSource_total src Y
+    have hlow := hpre.ok.lower
+    simp only [apply, mergeTree, mergedTarget, removed, added, Tree.total] at *
     omega
   | reclaim p l lockTime =>
     have h := Tree.total_set t p none
@@ -400,7 +400,7 @@ theorem Trans.apply_all (P : Leaf → Prop) {π : Params} {d : Nat} (x : Trans d
     (x.apply t).All P := by
   intro q l hq
   cases x with
-  | merge c b src tgt X =>
+  | merge c b src tgt Y =>
     obtain ⟨htgt, hres⟩ := hmerge
     simp only [Trans.apply, mergeTree] at hq
     by_cases hqt : q = c.pairAt (!b)
@@ -485,14 +485,14 @@ theorem Reachable.all (P : Leaf → Prop) {π : Params} {d : Nat} {t t' : Tree d
       (fun x hx => hmerge x (by simp [hx]))
 
 /-- A predicate that ignores `amount` passes through a merge by itself:
-the target and the residual keep the bodies of leaves already in the
+the target and what is left of the source keep the bodies of leaves already in the
 tree. -/
 theorem Trans.mergeLeaves_of_body (P : Leaf → Prop) {π : Params} {d : Nat} (x : Trans d)
     (u : Tree d) (hpre : x.Pre π u) (hu : u.All P)
     (hP : ∀ (l : Leaf) (a : Nat), P l → P { l with amount := a }) : x.MergeLeaves P := by
   cases x with
-  | merge c b src tgt X =>
-    have hpre : MergePre π u c b src tgt X := hpre
+  | merge c b src tgt Y =>
+    have hpre : MergePre π u c b src tgt Y := hpre
     refine ⟨hP _ _ (hu _ _ hpre.tgt_at), fun l hl => ?_⟩
     unfold mergedSource at hl
     split at hl
@@ -504,25 +504,27 @@ theorem Trans.mergeLeaves_of_body (P : Leaf → Prop) {π : Params} {d : Nat} (x
 every carve leaf is well formed and the tier's `SEQ_FINAL` is below
 `2^32`. The source rewrite of a carve keeps the bounds by itself: the
 amount falls but stays positive (a drained source is `E_0`, not a leaf),
-and `seq + 1` fits because `seq < SEQ_FINAL`. -/
+and `seq + 1` fits because `seq < SEQ_FINAL`. A merge can raise its target
+to at most the pair's total, which `hpair` bounds as 5.2 bounds the whole
+tree. -/
 theorem Reachable.wf {π : Params} (hsf : π.seqFinal < 2 ^ 32) {d : Nat} {t t' : Tree d}
     {xs : List (Trans d)} (h : Reachable π t xs t') (ht : t.All Leaf.WF)
     (hadm : ∀ x ∈ xs, x.Admits Leaf.WF) (hcarve : ∀ x ∈ xs, x.CarveLeaf Leaf.WF)
-    (hX : ∀ x ∈ xs, ∀ (c : Pos d 1) (b : Bool) (src tgt : Leaf) (X : Nat),
-      x = .merge c b src tgt X → X < 2 ^ 51) :
+    (hpair : ∀ x ∈ xs, ∀ (c : Pos d 1) (b : Bool) (src tgt : Leaf) (Y : Nat),
+      x = .merge c b src tgt Y → tgt.amount + src.amount < 2 ^ 51) :
     t'.All Leaf.WF := by
   refine Reachable.all Leaf.WF h ht (fun x hx _ _ _ => hadm x hx)
     (fun x hx _ _ _ => hcarve x hx) ?_ ?_
   · intro x hx u hpre hu
     cases x with
-    | merge c b src tgt X =>
-      have hpre : MergePre π u c b src tgt X := hpre
+    | merge c b src tgt Y =>
+      have hpre : MergePre π u c b src tgt Y := hpre
       have hs := hu _ _ hpre.src_at
       have hg := hu _ _ hpre.tgt_at
-      have hXlt := hX _ hx c b src tgt X rfl
-      have hr := hpre.ok.raise
-      have hdl := hpre.ok.draw_le
-      refine ⟨{ amount_pos := by simp; omega, amount_lt := by simpa using hXlt,
+      have hplt := hpair _ hx c b src tgt Y rfl
+      have hlow := hpre.ok.lower
+      refine ⟨{ amount_pos := by simp [mergedTarget]; omega,
+                amount_lt := by simp only [mergedTarget]; omega,
                 exitKey_lt := hg.exitKey_lt, ownerKey_lt := hg.ownerKey_lt,
                 evictorKey_lt := hg.evictorKey_lt, evictAfter_lt := hg.evictAfter_lt,
                 nonce_lt := hg.nonce_lt, seq_lt := hg.seq_lt }, fun l hl => ?_⟩
@@ -574,18 +576,17 @@ theorem Reachable.dust {π : Params} {d : Nat} {t t' : Tree d} {xs : List (Trans
     | _ => trivial
   · intro x _ u hpre hu
     cases x with
-    | merge c b src tgt X =>
-      have hpre : MergePre π u c b src tgt X := hpre
+    | merge c b src tgt Y =>
+      have hpre : MergePre π u c b src tgt Y := hpre
       have hg := hu _ _ hpre.tgt_at
-      have hr := hpre.ok.raise
-      refine ⟨by simp only at hg ⊢; omega, fun l hl => ?_⟩
+      refine ⟨by simp only [mergedTarget] at hg ⊢; omega, fun l hl => ?_⟩
       unfold mergedSource at hl
       split at hl
       · cases hl
       · rw [← Option.some.inj hl]
         simp only
-        rcases hpre.ok.residual_dust with heq | hge
-        · exact absurd heq.symm ‹_›
+        rcases hpre.ok.floor_dust with heq | hge
+        · exact absurd heq ‹_›
         · exact hge
     | _ => trivial
   · intro src c hok _ l hl
@@ -693,7 +694,7 @@ inductive Accepts (π : Params) (d : Nat) : Node H → Node H → Prop
       {out0 : Nat} {r₁ : H} {out1 : Nat} (hd : Detach auth h r path sub r' out0 r₁ out1)
       (hwf : path.length + h = d) : Accepts π d r r'
   | merge {auth : Prop} {r r' : Node H} {path : List (Bool × Node H)} {b : Bool} {src tgt : Leaf}
-      {X out0 : Nat} (hm : Merge auth π r path b src tgt X r' out0)
+      {Y out0 : Nat} (hm : Merge auth π r path b src tgt Y r' out0)
       (hwf : path.length + 1 = d) : Accepts π d r r'
   | reclaim {auth : Prop} {lockTime : Nat} {r r' : Node H} {path : List (Bool × Node H)}
       {l : Leaf} {out0 : Nat} {terminal : Bool}

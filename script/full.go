@@ -913,6 +913,9 @@ func fullHashStep(tDepth int) []Token {
 // witness (bottom..top) = [dir sc]*(D-h) leaf_{2^h-1} ... leaf_0 sig r m
 // (leaf_0 on top; each leaf element is 116 bytes or empty).
 func FullEvictSubtreeScript(depth, height int, operatorKey [32]byte) []Token {
+	if height < 1 || height > depth {
+		panic("EVICT_SUBTREE_h needs 1 <= h <= depth")
+	}
 	s := fullCat(
 		fullPrologue(),
 		[]Token{Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY)}, // ...leaves | m r
@@ -1289,6 +1292,9 @@ func fullRewriteMachine(height int, exitConsent bool, pay []Token,
 func FullRewriteScript(depth, height int, operatorKey [32]byte,
 	exitConsent bool) []Token {
 
+	if height < 1 || height > depth {
+		panic("REWRITE_h needs 1 <= h <= depth")
+	}
 	return fullRewriteScript(depth, height, operatorKey, exitConsent, nil)
 }
 
@@ -1301,8 +1307,8 @@ func FullRewriteScript(depth, height int, operatorKey [32]byte,
 func FullRewriteReclaimScript(depth, height int, operatorKey,
 	reclaimKey [32]byte, exitConsent bool) []Token {
 
-	if height < 1 {
-		panic("the reclaim form of REWRITE_h needs h >= 1")
+	if height < 1 || height > depth {
+		panic("the reclaim form of REWRITE_h needs 1 <= h <= depth")
 	}
 	return fullRewriteScript(depth, height, operatorKey, exitConsent, &reclaimKey)
 }
@@ -1339,7 +1345,7 @@ func fullRewriteScript(depth, height int, operatorKey [32]byte,
 func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 	reclaimKey *[32]byte, dustMin uint64) []Token {
 
-	s := fullPrologue() // L R f X v [pre] | m r
+	s := fullPrologue() // L R f Y v [pre] | m r
 	if hashlock {
 		s = fullCat(s, []Token{
 			Op(ts.OP_SIZE), Num(32), Op(ts.OP_EQUALVERIFY), Op(ts.OP_SHA256),
@@ -1348,23 +1354,21 @@ func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 	}
 	s = fullCat(s,
 		[]Token{
-			Num(2), Op(ts.OP_ROLL), Op(ts.OP_DUP), Op(ts.OP_TOALTSTACK), // L R X v f | .. f
+			Num(2), Op(ts.OP_ROLL), Op(ts.OP_DUP), Op(ts.OP_TOALTSTACK), // L R Y v f | .. f
 			Op(ts.OP_NOTIF), Op(ts.OP_2SWAP), Op(ts.OP_SWAP), Op(ts.OP_2SWAP),
-			Op(ts.OP_ENDIF), // S T X v
+			Op(ts.OP_ENDIF), // S T Y v
 			Num(3), Op(ts.OP_PICK), Op(ts.OP_SIZE), Num(fullLeafLen),
 			Op(ts.OP_EQUALVERIFY), Op(ts.OP_DROP),
 			Num(2), Op(ts.OP_PICK), Op(ts.OP_SIZE), Num(fullLeafLen),
 			Op(ts.OP_EQUALVERIFY), Op(ts.OP_DROP),
 			Op(ts.OP_OVER), Op(ts.OP_SIZE), Num(8), Op(ts.OP_EQUALVERIFY),
-			Op(ts.OP_DROP), // S T X v (sizes)
+			Op(ts.OP_DROP), // S T Y v (sizes)
 			Num(3), Op(ts.OP_PICK),
 		},
 		fullLeafBody(),
-		[]Token{Num(3), Op(ts.OP_PICK)},
-		fullLeafBody(),
 		[]Token{
-			Op(OP_CAT), Num(2), Op(ts.OP_PICK), Op(OP_CAT),
-			Data(treeID[:]), Op(ts.OP_SWAP), Op(OP_CAT), // S T X v (tid||bS||bT||X)
+			Num(2), Op(ts.OP_PICK), Op(OP_CAT),
+			Data(treeID[:]), Op(ts.OP_SWAP), Op(OP_CAT), // S T Y v (tid||bS||Y)
 		},
 	)
 	prefix := fullVoucherMPrefix
@@ -1376,10 +1380,10 @@ func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 		prefix = fullVoucherHMPrefix
 	}
 	s = fullCat(s,
-		fullTagged(prefix), // S T X v msg
+		fullTagged(prefix), // S T Y v msg
 		[]Token{
 			Num(4), Op(ts.OP_PICK), Num(fullOffOwnerKey), Num(32), Op(OP_SUBSTR),
-			Op(OP_CHECKSIGFROMSTACK), Op(ts.OP_VERIFY), // S T X
+			Op(OP_CHECKSIGFROMSTACK), Op(ts.OP_VERIFY), // S T Y
 			// The target is owned by and exits to the source's exit key
 			// (one compare of tgt[8:72] = exit_key||owner_key), and neither
 			// leaf is final.
@@ -1401,23 +1405,18 @@ func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 	}
 	s = fullCat(s,
 		[]Token{
-			Op(ts.OP_DUP), Num(2), Op(ts.OP_PICK), Num(8), Op(OP_LEFT),
-			Op(ts.OP_SUB),                                                            // S T X d (d = X - tgt.amt)
+			Num(2), Op(ts.OP_PICK), Num(8), Op(OP_LEFT), Op(ts.OP_OVER),
+			Op(ts.OP_SUB),                                                            // S T Y d (d = src.amt - Y)
 			Op(ts.OP_1), Op(ts.OP_OVER), Op(ts.OP_LESSTHANOREQUAL), Op(ts.OP_VERIFY), // d >= 1
-			Num(3), Op(ts.OP_PICK), Num(8), Op(OP_LEFT), Op(ts.OP_SWAP),
-			Op(ts.OP_SUB),                                                            // S T X res
-			Op(ts.OP_0), Op(ts.OP_OVER), Op(ts.OP_LESSTHANOREQUAL), Op(ts.OP_VERIFY), // res >= 0
-			Op(ts.OP_DUP),
+			Num(2), Op(ts.OP_PICK), Num(8), Op(OP_LEFT), Op(ts.OP_ADD),
 		},
-		fullLE64(),
-		[]Token{Num(4), Op(ts.OP_PICK)},
+		fullLE64(), // S T Y le64(tgt.amt + d)
+		[]Token{Num(2), Op(ts.OP_PICK)},
 		fullLeafBody(),
-		[]Token{Op(OP_CAT), Num(2), Op(ts.OP_PICK), Num(4), Op(ts.OP_PICK)}, // S T X res newS X T
+		[]Token{Op(OP_CAT), Op(ts.OP_SWAP), Num(3), Op(ts.OP_PICK)}, // S T newT Y S
 		fullLeafBody(),
 		[]Token{
-			Op(OP_CAT),                                     // S T X res newS newT
-			Num(3), Op(ts.OP_ROLL), Op(ts.OP_DROP), Num(2), // S T newS newT
-			Op(ts.OP_ROLL), Op(ts.OP_DROP),
+			Op(OP_CAT), Op(ts.OP_SWAP), // S T newS newT
 			Data(fullNodePrefix), Num(4), Op(ts.OP_ROLL), Num(4), Op(ts.OP_ROLL),
 			Num(4), Op(ts.OP_ROLL), Num(4), Op(ts.OP_ROLL), // P S T newS newT
 		},
@@ -1553,6 +1552,14 @@ type FullNamedScript struct {
 	Tokens []Token
 }
 
+// RewriteConsent reports whether REWRITE_h carries exit-key consent (spec 7.9
+// rule 7). It is derived: UPDATE^x, CLAIM^x or CLAIM^hx forces REWRITE_h^x,
+// so no option set can put a plain REWRITE_h beside them. RewriteX only adds
+// consent to a tree that has none of the three.
+func (o FullTreeOptions) RewriteConsent() bool {
+	return o.RewriteX || o.UpdateX || o.ClaimX || o.ClaimHX
+}
+
 // Scripts compiles the option set for a tree of the given depth, in the
 // order tools/layertree_scripts.py TreeOptions.at_depth emits it: the
 // reference members first (EXIT_K, JOIN_h, JOINK_K, UPDATE, CLAIM), then
@@ -1612,28 +1619,30 @@ func (o FullTreeOptions) Scripts(depth int) []FullNamedScript {
 		add("CLAIM_HM", FullMergeScript(depth, o.TreeID, true, o.ReclaimKey, o.DustMin))
 	}
 	for _, h := range o.EvictHeights {
-		if h <= depth {
+		if h >= 1 && h <= depth {
 			add(fmt.Sprintf("EVICT_SUBTREE_%d", h), FullEvictSubtreeScript(depth, h, o.OperatorKey))
 		}
 	}
 	for _, h := range o.RewriteHeights {
 		switch {
-		case h > depth:
+		case h < 1 || h > depth:
 		case o.ReclaimKey == nil:
-			add(fmt.Sprintf("REWRITE_%d", h), FullRewriteScript(depth, h, o.OperatorKey, false))
-			if o.RewriteX {
+			if o.RewriteConsent() {
 				add(fmt.Sprintf("REWRITE_X_%d", h), FullRewriteScript(depth, h, o.OperatorKey, true))
+			} else {
+				add(fmt.Sprintf("REWRITE_%d", h), FullRewriteScript(depth, h, o.OperatorKey, false))
 			}
-		case h >= 1:
+		default:
 			rk := *o.ReclaimKey
-			add(fmt.Sprintf("REWRITE_R_%d", h), FullRewriteReclaimScript(depth, h, o.OperatorKey, rk, false))
-			if o.RewriteX {
+			if o.RewriteConsent() {
 				add(fmt.Sprintf("REWRITE_XR_%d", h), FullRewriteReclaimScript(depth, h, o.OperatorKey, rk, true))
+			} else {
+				add(fmt.Sprintf("REWRITE_R_%d", h), FullRewriteReclaimScript(depth, h, o.OperatorKey, rk, false))
 			}
 		}
 	}
 	for _, h := range o.DetachHeights {
-		if h < depth {
+		if h >= 1 && h < depth {
 			add(fmt.Sprintf("DETACH_%d", h), FullDetachScript(depth, h, o.OperatorKey, o.TapTreeRoot(h)))
 		}
 	}
@@ -1660,6 +1669,9 @@ func (o FullTreeOptions) TapTreeRoot(depth int) [32]byte {
 // tree inherits tree_id, so vouchers against its leaves survive the detach
 // (tools/layertree_scripts.py detached_taptree_root).
 func FullDetachedTaptreeRoot(height int, opts FullTreeOptions) [32]byte {
+	if height < 1 {
+		panic("DETACH_h needs h >= 1")
+	}
 	return opts.TapTreeRoot(height)
 }
 
@@ -1673,6 +1685,9 @@ func FullDetachedTaptreeRoot(height int, opts FullTreeOptions) [32]byte {
 func FullDetachScript(depth, height int, operatorKey [32]byte,
 	mH [32]byte) []Token {
 
+	if height < 1 || height >= depth {
+		panic("DETACH_h needs 1 <= h < depth")
+	}
 	eH := tree.EmptyNode(height).Hash
 	return fullCat(
 		fullPrologue(),

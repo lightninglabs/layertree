@@ -57,9 +57,11 @@ const (
 	// range (C.3.5).
 	ChanStateBase = 500_000_000
 
-	// ChanMaxState is the largest n whose REBIND_n operand S + n + 1
-	// still fits in four bytes.
-	ChanMaxState = 1<<32 - 1 - ChanStateBase - 1
+	// ChanMaxState is the largest allowed channel state number (2^30):
+	// S + n + 1 fits in a four-byte 0xC0 CScriptNum and stays below
+	// current median time past so update_n is always final in the
+	// timestamp domain (C.3.5).
+	ChanMaxState = 1 << 30
 
 	// ChanTxVersion is the TRUC version of update and settlement
 	// transactions.
@@ -175,7 +177,11 @@ func HtlcSuccessScript(paymentHash, claimKey [32]byte) []Token {
 }
 
 // HtlcTimeoutScript is HTLC_TIMEOUT (C.4.1). Witness: <claim_sig>.
+// cltvExpiry MUST be a block height (< ChanStateBase).
 func HtlcTimeoutScript(cltvExpiry uint32, claimKey [32]byte) []Token {
+	if cltvExpiry >= ChanStateBase {
+		panic("script: cltv_expiry must be a block height (< 500000000)")
+	}
 	return []Token{
 		Num(int64(cltvExpiry)), Op(txscript.OP_CHECKLOCKTIMEVERIFY),
 		Op(txscript.OP_DROP),

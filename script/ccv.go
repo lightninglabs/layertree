@@ -21,6 +21,14 @@ const (
 	ccvModeDeductOut  = 2
 )
 
+// ccvPrologue enforces spec 7.1 rule 1: the tree input MUST be input 0
+// (tools/layertree_ccv.py prologue_ccv).
+func ccvPrologue() []Token {
+	return []Token{
+		Num(SelCurrInput), Op(OP_TX), Op(ts.OP_0), Op(ts.OP_NUMEQUALVERIFY),
+	}
+}
+
 // ccvCheckInput: [... data] -> [...]. CHECK_INPUT on the current input
 // (index -1), pk empty (the BIP-341 NUMS point), taptree -1 (the current
 // input's own). The caller guarantees the data operand is the bare top of
@@ -165,7 +173,7 @@ func CCVExitTowerScript(depth, k int, treeID [32]byte, sparse bool) []Token {
 }
 
 func ccvExitScript(depth, k int, sparse, tower bool, treeID [32]byte) []Token {
-	s := fullCat(ccvExitBlock(sparse, depth, 1, tower, treeID), ccvCheckOld(sparse))
+	s := fullCat(ccvPrologue(), ccvExitBlock(sparse, depth, 1, tower, treeID), ccvCheckOld(sparse))
 	for i := 2; i <= k; i++ {
 		s = fullCat(s,
 			[]Token{Op(ts.OP_SWAP), Op(ts.OP_TOALTSTACK), Op(ts.OP_TOALTSTACK), Op(ts.OP_DROP)},
@@ -182,7 +190,7 @@ func ccvExitScript(depth, k int, sparse, tower bool, treeID [32]byte) []Token {
 func CCVJoinScript(depth, height int, operatorKey [32]byte, sparse bool,
 	k int) []Token {
 
-	s := []Token{Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY)}
+	s := append(ccvPrologue(), Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY))
 	s = fullCat(s, fullJoinBlock(sparse, depth, height), ccvCheckOld(sparse))
 	for i := 2; i <= k; i++ {
 		s = fullCat(s,
@@ -199,11 +207,7 @@ func CCVJoinScript(depth, height int, operatorKey [32]byte, sparse bool,
 // one more signature directly above the operator's, valid over the same
 // transaction by old_leaf.exit_key.
 func CCVUpdateXScript(depth int, operatorKey [32]byte, sparse bool) []Token {
-	s := []Token{
-		Op(ts.OP_4), Op(ts.OP_PICK), Num(fullOffExitKey), Num(32), Op(OP_SUBSTR),
-		Op(ts.OP_CHECKSIGVERIFY), // old new osig opsig
-	}
-	return fullCat(s, CCVUpdateScript(depth, operatorKey, sparse))
+	return ccvUpdateScript(depth, operatorKey, sparse, true)
 }
 
 // CCVUpdateScript is UPDATE under the CCV tier. Witness =
@@ -211,13 +215,26 @@ func CCVUpdateXScript(depth int, operatorKey [32]byte, sparse bool) []Token {
 // flag is the output-0 mode flag of ccvFinalSel (spec 4.6), empty for assign
 // or 0x01 for DEDUCT, so that an owner-signed decrease (7.4) is spendable.
 func CCVUpdateScript(depth int, operatorKey [32]byte, sparse bool) []Token {
-	s := []Token{
+	return ccvUpdateScript(depth, operatorKey, sparse, false)
+}
+
+func ccvUpdateScript(depth int, operatorKey [32]byte, sparse,
+	exitConsent bool) []Token {
+
+	s := ccvPrologue()
+	if exitConsent {
+		s = append(s,
+			Op(ts.OP_4), Op(ts.OP_PICK), Num(fullOffExitKey), Num(32), Op(OP_SUBSTR),
+			Op(ts.OP_CHECKSIGVERIFY), // old new osig opsig
+		)
+	}
+	s = append(s,
 		Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY),
 		Op(ts.OP_2), Op(ts.OP_PICK), Num(fullOffOwnerKey), Num(32), Op(OP_SUBSTR),
 		Op(ts.OP_CHECKSIGVERIFY), // old new
 		Op(ts.OP_SIZE), Num(fullLeafLen), Op(ts.OP_EQUALVERIFY),
 		Op(ts.OP_SWAP), Op(ts.OP_SIZE), Num(fullLeafLen), Op(ts.OP_EQUALVERIFY), // new old
-	}
+	)
 	if sparse {
 		s = fullCat(s, fullLeafPos(), []Token{Op(ts.OP_ROT)},
 			fullLeafPos(), []Token{Op(ts.OP_ROT), Op(ts.OP_EQUALVERIFY), Op(ts.OP_SWAP)},
@@ -243,11 +260,11 @@ func CCVUpdateScript(depth int, operatorKey [32]byte, sparse bool) []Token {
 // dustMin is the tree's DUST_MIN (6.2, 7.5 rule 6), zero meaning
 // tree.DustMin; every CCV carve generator takes it the same way.
 func CCVSplitScript(depth int, sparse bool, dustMin uint64) []Token {
-	s := []Token{
+	s := append(ccvPrologue(),
 		Num(2), Op(ts.OP_PICK), Num(fullOffOwnerKey), Num(32),
 		Op(OP_SUBSTR),            // src claim sig owner_key
 		Op(ts.OP_CHECKSIGVERIFY), // src claim
-	}
+	)
 	return append(s, ccvCarveBody(depth, sparse, dustMin)...)
 }
 
@@ -277,7 +294,7 @@ func CCVClaimXScript(depth int, treeID [32]byte, sparse, hashlock bool,
 func ccvClaimScript(depth int, treeID [32]byte, sparse, hashlock, exitConsent bool,
 	dustMin uint64) []Token {
 
-	var s []Token
+	s := ccvPrologue()
 	if exitConsent {
 		// src is 3 deep under xsig (4 with the preimage in between).
 		pick := int64(3)
@@ -318,7 +335,7 @@ func CCV0ClaimXScript(depth int, treeID [32]byte, sparse, hashlock bool,
 func ccv0ClaimScript(depth int, treeID [32]byte, sparse, hashlock, exitConsent bool,
 	dustMin uint64) []Token {
 
-	var s []Token
+	s := ccvPrologue()
 	if exitConsent {
 		pick := int64(midCarveExitDepth)
 		if hashlock {
@@ -400,7 +417,10 @@ func ccvCarveBody(depth int, sparse bool, dustMin uint64) []Token {
 // call on the leaf's exit key at that index, then the OP_TX exact amount
 // read using a parked copy of the index.
 func CCVEvictSubtreeScript(depth, height int, operatorKey [32]byte) []Token {
-	s := []Token{Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY)}
+	if height < 1 || height > depth {
+		panic("script: evict_subtree height out of range")
+	}
+	s := append(ccvPrologue(), Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY))
 	s = append(s,
 		Op(ts.OP_1), Op(ts.OP_TOALTSTACK), Data(fullNodePrefix), // T | 1
 	)
@@ -522,7 +542,10 @@ func ccv0PayEvict() []Token {
 // payout, CHECK_INPUT for the old root and the assign-mode output check
 // (tools/layertree_ccv.py _evict_subtree_script_ccv0).
 func CCV0EvictSubtreeScript(depth, height int, operatorKey [32]byte) []Token {
-	s := []Token{Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY)}
+	if height < 1 || height > depth {
+		panic("script: evict_subtree height out of range")
+	}
+	s := append(ccvPrologue(), Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY))
 	s = append(s, midEvictBody(height, operatorKey, ccv0PayEvict())...)
 	s = append(s, midLevels(false, depth, height)...)
 	s = append(s, ccv0CheckOld(false)...)
@@ -544,7 +567,7 @@ func ccv0CarveBody(depth int, sparse bool, dustMin uint64) []Token {
 // numerics: MID's carve witness minus r and m, authorised by src.ok's
 // transaction signature (tools/layertree_ccv.py _split_script_ccv0).
 func CCV0SplitScript(depth int, sparse bool, dustMin uint64) []Token {
-	s := []Token{Num(midCarveOwnerDepth), Op(ts.OP_PICK), Op(ts.OP_CHECKSIGVERIFY)}
+	s := append(ccvPrologue(), Num(midCarveOwnerDepth), Op(ts.OP_PICK), Op(ts.OP_CHECKSIGVERIFY))
 	return append(s, ccv0CarveBody(depth, sparse, dustMin)...)
 }
 
@@ -609,7 +632,7 @@ func CCV0ExitTowerScript(depth, k int, treeID [32]byte, sparse bool) []Token {
 }
 
 func ccv0ExitScript(depth, k int, sparse, tower bool, treeID [32]byte) []Token {
-	s := ccv0ExitBlock(sparse, depth, 1, tower, treeID)
+	s := append(ccvPrologue(), ccv0ExitBlock(sparse, depth, 1, tower, treeID)...)
 	s = append(s, ccv0CheckOld(sparse)...)
 	for i := 2; i <= k; i++ {
 		s = append(s, Op(ts.OP_SWAP), Op(ts.OP_TOALTSTACK), Op(ts.OP_TOALTSTACK),
@@ -624,7 +647,7 @@ func ccv0ExitScript(depth, k int, sparse, tower bool, treeID [32]byte) []Token {
 func CCV0JoinScript(depth, height int, operatorKey [32]byte, sparse bool,
 	k int) []Token {
 
-	s := []Token{Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY)}
+	s := append(ccvPrologue(), Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY))
 	s = append(s, midJoinBlock(sparse, depth, height)...)
 	s = append(s, ccv0CheckOld(sparse)...)
 	for i := 2; i <= k; i++ {
@@ -650,7 +673,7 @@ func CCV0UpdateXScript(depth int, operatorKey [32]byte, sparse bool) []Token {
 func ccv0UpdateScript(depth int, operatorKey [32]byte, sparse,
 	exitConsent bool) []Token {
 
-	var s []Token
+	s := ccvPrologue()
 	if exitConsent {
 		s = append(s, Num(21), Op(ts.OP_PICK), Op(ts.OP_CHECKSIGVERIFY))
 	}
@@ -695,8 +718,11 @@ func ccv0UpdateScript(depth int, operatorKey [32]byte, sparse,
 func CCVDetachScript(depth, height int, operatorKey [32]byte,
 	mH [32]byte) []Token {
 
+	if height < 1 || height >= depth {
+		panic("script: detach height out of range")
+	}
 	eH := tree.EmptyNode(height).Hash
-	s := []Token{
+	s := append(ccvPrologue(),
 		Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY), // R_h sum8
 		Op(ts.OP_SIZE), Num(8), Op(ts.OP_EQUALVERIFY),
 		Op(ts.OP_OVER), Op(ts.OP_SIZE), Num(32), Op(ts.OP_EQUALVERIFY),
@@ -708,7 +734,7 @@ func CCVDetachScript(depth, height int, operatorKey [32]byte,
 		Op(ts.OP_OVER), Op(ts.OP_NUMEQUALVERIFY), // R_h sum8 (output 1 pays sum_h exactly)
 		Data(fullNodePrefix), Op(ts.OP_ROT), Op(ts.OP_ROT), // T R_h sum8
 		Data(eH[:]), Op(ts.OP_0), // T R_h sum8 E_h 0
-	}
+	)
 	return fullCat(s, fullLevels(false, depth, height), ccvCheckOld(false), ccvFinal(depth))
 }
 
@@ -722,10 +748,13 @@ func CCVDetachScript(depth, height int, operatorKey [32]byte,
 func CCV0DetachScript(depth, height int, operatorKey [32]byte,
 	mH [32]byte) []Token {
 
-	s := []Token{
+	if height < 1 || height >= depth {
+		panic("script: detach height out of range")
+	}
+	s := append(ccvPrologue(),
 		Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY), // R_h sum zs ws
 		Num(2), Op(ts.OP_PICK),
-	}
+	)
 	s = append(s, midNonneg()...)
 	s = append(s, Op(ts.OP_TOALTSTACK)) // R_h sum zs ws | sum
 	s = append(s, midLe64()...)         // R_h le64(sum)
@@ -781,11 +810,14 @@ func ccvRewritePay() []Token {
 func CCVRewriteScript(depth, height int, operatorKey [32]byte,
 	exitConsent bool) []Token {
 
-	s := []Token{
+	if height < 1 || height > depth {
+		panic("script: rewrite height out of range")
+	}
+	s := append(ccvPrologue(),
 		Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY), // ...blocks
 		Op(ts.OP_1), Op(ts.OP_TOALTSTACK), // | idx
 		Data(fullEmptyLeafHash), Data(fullLeafPrefix), Data(fullNodePrefix), // Z L T
-	}
+	)
 	pay := ccvRewritePay()
 	d := 0
 	var gen func(h int)
@@ -842,7 +874,10 @@ func ccv0RewritePay() []Token {
 func CCV0RewriteScript(depth, height int, operatorKey [32]byte,
 	exitConsent bool) []Token {
 
-	s := []Token{Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY)}
+	if height < 1 || height > depth {
+		panic("script: rewrite height out of range")
+	}
+	s := append(ccvPrologue(), Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY))
 	s = append(s, midRewriteBody(height, exitConsent, ccv0RewritePay())...)
 	s = append(s, midLevels(false, depth, height)...)
 	s = append(s, ccv0CheckOld(false)...)
@@ -909,7 +944,7 @@ func CCVMergeScript(depth int, treeID [32]byte, hashlock bool, rk *[32]byte,
 	dustMin uint64) []Token {
 
 	body := ccvFullBody(FullMergeScript(depth, treeID, hashlock, rk, dustMin), depth, false)
-	return fullCat(body, ccvCheckOld(false), ccvFinal(depth))
+	return fullCat(ccvPrologue(), body, ccvCheckOld(false), ccvFinal(depth))
 }
 
 // CCVReclaimScript is RECLAIM_1 (spec 7.11) under CCV (0xC2): FULL's body
@@ -920,7 +955,7 @@ func CCVMergeScript(depth int, treeID [32]byte, hashlock bool, rk *[32]byte,
 // witness (bottom..top) = [path] leaf sig.
 func CCVReclaimScript(depth int, rk [32]byte, sparse bool) []Token {
 	body := ccvFullBody(FullReclaimScript(depth, rk, sparse), depth, sparse)
-	return fullCat(body, ccvCheckOld(sparse), ccvFinalMode(depth, ccvModeDeductOut))
+	return fullCat(ccvPrologue(), body, ccvCheckOld(sparse), ccvFinalMode(depth, ccvModeDeductOut))
 }
 
 // ccvFinalSel is [flag T nh ns] -> [1]: ccvFinal with the output-0 mode
@@ -949,7 +984,11 @@ func ccvFinalSel(depth int) []Token {
 func CCVRewriteRScript(depth, height int, operatorKey, rk [32]byte,
 	exitConsent bool) []Token {
 
+	if height < 1 || height > depth {
+		panic("script: rewrite height out of range")
+	}
 	return fullCat(
+		ccvPrologue(),
 		[]Token{Data(operatorKey[:]), Op(ts.OP_CHECKSIGVERIFY)},
 		fullRewriteMachine(height, exitConsent, ccvRewritePay(), &rk),
 		fullLevels(false, depth, height), ccvCheckOld(false), ccvFinalSel(depth))
@@ -979,10 +1018,10 @@ func ccv0FinalSel(depth int) []Token {
 // (bottom..top) = zf wf zi wi [levels] [sparse: ok nonce plo phi]
 // leaf(10) ea_num ze we sig.
 func CCV0ReclaimScript(depth int, rk [32]byte, sparse bool) []Token {
-	s := tk(Num(int64(10)), ts.OP_PICK, ts.OP_DUP, rk[:], ts.OP_EQUALVERIFY, ts.OP_CHECKSIGVERIFY,
-		Num(int64(2)), ts.OP_PICK, ts.OP_CHECKLOCKTIMEVERIFY, ts.OP_DROP, midPadz(),
+	s := append(ccvPrologue(), tk(Num(int64(10)), ts.OP_PICK, ts.OP_DUP, rk[:], ts.OP_EQUALVERIFY, ts.OP_CHECKSIGVERIFY,
+		Num(int64(2)), ts.OP_PICK, midLockTime(), midPadz(),
 		Num(int64(6)), ts.OP_PICK, ts.OP_EQUALVERIFY,
-		midLeafJoin(), midTagged(midLeafPrefix), ts.OP_FROMALTSTACK)
+		midLeafJoin(), midTagged(midLeafPrefix), ts.OP_FROMALTSTACK)...)
 	if sparse {
 		s = append(s, midRoll(5, 4)...)
 		s = append(s, midSparseSetup()...)
@@ -1010,12 +1049,12 @@ func repeatOp(op byte, n int) []Token {
 func CCV0MergeScript(depth int, treeID [32]byte, hashlock bool, rk *[32]byte,
 	dustMin uint64) []Token {
 
-	var s []Token
+	s := ccvPrologue()
 	if hashlock {
-		s = tk(ts.OP_SIZE, Num(int64(32)), ts.OP_EQUALVERIFY, ts.OP_SHA256,
-			ts.OP_SWAP, ts.OP_TOALTSTACK, ts.OP_TOALTSTACK)
+		s = append(s, tk(ts.OP_SIZE, Num(int64(32)), ts.OP_EQUALVERIFY, ts.OP_SHA256,
+			ts.OP_SWAP, ts.OP_TOALTSTACK, ts.OP_TOALTSTACK)...)
 	} else {
-		s = tk(ts.OP_TOALTSTACK)
+		s = append(s, tk(ts.OP_TOALTSTACK)...)
 	}
 	if rk != nil {
 		s = append(s, tk(Num(int64(6)), ts.OP_PICK, rk[:], ts.OP_EQUAL, ts.OP_NOT, ts.OP_VERIFY)...)
@@ -1027,8 +1066,9 @@ func CCV0MergeScript(depth int, treeID [32]byte, hashlock bool, rk *[32]byte,
 		ts.OP_SWAP, Num(int64(7)), ts.OP_PICK, ts.OP_EQUALVERIFY,
 		ts.OP_SWAP, Num(int64(6)), ts.OP_PICK, ts.OP_EQUALVERIFY,
 		Num(int64(5)), ts.OP_ROLL, ts.OP_DROP,
-		midRoll(9, 3), Num(int64(2)), ts.OP_PICK, ts.OP_TOALTSTACK, midLe64(),
-		Num(int64(6)), ts.OP_PICK, Num(int64(3)), ts.OP_PICK, OP_CAT, ts.OP_OVER, OP_CAT,
+		midRoll(9, 3), Num(int64(2)), ts.OP_PICK, midNonneg(), // Y, not negative zero
+		ts.OP_TOALTSTACK, midLe64(),
+		Num(int64(6)), ts.OP_PICK, ts.OP_OVER, OP_CAT,
 		treeID[:], ts.OP_SWAP, OP_CAT,
 		ts.OP_FROMALTSTACK, ts.OP_SWAP)...)
 	prefix := ccvVoucherMPrefix
@@ -1039,12 +1079,13 @@ func CCV0MergeScript(depth int, treeID [32]byte, hashlock bool, rk *[32]byte,
 	s = append(s, tk(midTagged(prefix),
 		ts.OP_FROMALTSTACK, ts.OP_SWAP,
 		Num(int64(8)), ts.OP_PICK, OP_CHECKSIGFROMSTACK, ts.OP_VERIFY,
-		Num(int64(2)), ts.OP_PICK, ts.OP_SUB,
+		Num(int64(5)), ts.OP_PICK, Num(int64(3)), ts.OP_PICK, ts.OP_ADD, ts.OP_TOALTSTACK,
+		ts.OP_DUP, ts.OP_TOALTSTACK,
+		Num(int64(5)), ts.OP_PICK, ts.OP_SWAP, ts.OP_SUB, // d = src.amount - Y
 		ts.OP_1, ts.OP_OVER, ts.OP_LESSTHANOREQUAL, ts.OP_VERIFY,
-		Num(int64(5)), ts.OP_PICK, ts.OP_SWAP, ts.OP_SUB,
-		Num(int64(6)), ts.OP_ROLL, ts.OP_DROP,
-		Num(int64(2)), ts.OP_ROLL, Num(int64(5)), ts.OP_ROLL, ts.OP_ADD, ts.OP_TOALTSTACK,
-		ts.OP_DUP, ts.OP_TOALTSTACK, midRoll(7, 2), midLe64(),
+		Num(int64(2)), ts.OP_ROLL, ts.OP_ADD, // tgt.amount + d
+		Num(int64(4)), ts.OP_ROLL, ts.OP_DROP, Num(int64(4)), ts.OP_ROLL, ts.OP_DROP,
+		midRoll(7, 2), midLe64(), ts.OP_SWAP,
 		midLeafPrefix, ts.OP_SWAP, Num(int64(5)), ts.OP_PICK, ccv0ConvLeaf(3),
 		ts.OP_FROMALTSTACK, ts.OP_DUP, ts.OP_NOT,
 		ts.OP_IF, ts.OP_2DROP, midEvictE0Sc,
@@ -1072,7 +1113,7 @@ func ccv0AbsorbPop() []Token {
 
 // ccv0R1: R1 on the reclaim layout, ea_num ze we 13 deep (_r1_ccv0).
 func ccv0R1() []Token {
-	return tk(midRoll(13, 3), Num(int64(2)), ts.OP_PICK, ts.OP_CHECKLOCKTIMEVERIFY, ts.OP_DROP,
+	return tk(midRoll(13, 3), Num(int64(2)), ts.OP_PICK, midLockTime(),
 		midPadz(), ts.OP_OVER, ts.OP_EQUALVERIFY)
 }
 
@@ -1186,7 +1227,10 @@ func ccv0RewriteStepR(exitConsent bool, rk [32]byte, left bool) []Token {
 func CCV0RewriteRScript(depth, height int, operatorKey, rk [32]byte,
 	exitConsent bool) []Token {
 
-	s := tk(operatorKey[:], ts.OP_CHECKSIGVERIFY, ts.OP_1, midLeafPrefix, midEvictE0Sc)
+	if height < 1 || height > depth {
+		panic("script: rewrite height out of range")
+	}
+	s := append(ccvPrologue(), tk(operatorKey[:], ts.OP_CHECKSIGVERIFY, ts.OP_1, midLeafPrefix, midEvictE0Sc)...)
 	for i := 0; i < 1<<height; i++ {
 		s = append(s, ccv0RewriteStepR(exitConsent, rk, i%2 == 0)...)
 	}
@@ -1268,6 +1312,14 @@ func CCVReferenceOptions(operatorKey [32]byte, c0 bool) CCVTreeOptions {
 	}
 }
 
+// RewriteConsent reports whether REWRITE_h carries exit-key consent (spec 7.9
+// rule 7). It is derived: UPDATE^x, CLAIM^x or CLAIM^hx forces REWRITE_h^x,
+// so no option set can put a plain REWRITE_h beside them. RewriteX only adds
+// consent to a tree that has none of the three.
+func (o CCVTreeOptions) RewriteConsent() bool {
+	return o.RewriteX || o.UpdateX || o.ClaimX || o.ClaimHX
+}
+
 // Scripts compiles the option set for a tree of the given depth, in the
 // order tools/layertree_ccv.py CCVTreeOptions.at_depth emits it: the
 // reference members (EXIT_K, JOIN_h, JOINK_K, UPDATE or UPDATE_X in its
@@ -1318,7 +1370,7 @@ func (o CCVTreeOptions) Scripts(depth int) []FullNamedScript {
 	}
 	if !o.Sparse {
 		for _, h := range o.EvictHeights {
-			if h > depth {
+			if h < 1 || h > depth {
 				continue
 			}
 			if o.C0 {
@@ -1375,42 +1427,34 @@ func (o CCVTreeOptions) Scripts(depth int) []FullNamedScript {
 			}
 		}
 		for _, h := range o.RewriteHeights {
-			if h > depth {
+			if h < 1 || h > depth {
 				continue
 			}
+			x := o.RewriteConsent()
 			if rk := o.ReclaimKey; rk != nil {
-				for _, x := range []bool{false, true} {
-					if x && !o.RewriteX {
-						continue
-					}
-					name := itoa("REWRITE_R_", h)
-					if x {
-						name = itoa("REWRITE_XR_", h)
-					}
-					if o.C0 {
-						add(name, CCV0RewriteRScript(depth, h, o.OperatorKey, *rk, x))
-					} else {
-						add(name, CCVRewriteRScript(depth, h, o.OperatorKey, *rk, x))
-					}
+				name := itoa("REWRITE_R_", h)
+				if x {
+					name = itoa("REWRITE_XR_", h)
+				}
+				if o.C0 {
+					add(name, CCV0RewriteRScript(depth, h, o.OperatorKey, *rk, x))
+				} else {
+					add(name, CCVRewriteRScript(depth, h, o.OperatorKey, *rk, x))
 				}
 				continue
 			}
-			if o.C0 {
-				add(itoa("REWRITE_", h), CCV0RewriteScript(depth, h, o.OperatorKey, false))
-			} else {
-				add(itoa("REWRITE_", h), CCVRewriteScript(depth, h, o.OperatorKey, false))
-			}
-			if !o.RewriteX {
-				continue
+			name := itoa("REWRITE_", h)
+			if x {
+				name = itoa("REWRITE_X_", h)
 			}
 			if o.C0 {
-				add(itoa("REWRITE_X_", h), CCV0RewriteScript(depth, h, o.OperatorKey, true))
+				add(name, CCV0RewriteScript(depth, h, o.OperatorKey, x))
 			} else {
-				add(itoa("REWRITE_X_", h), CCVRewriteScript(depth, h, o.OperatorKey, true))
+				add(name, CCVRewriteScript(depth, h, o.OperatorKey, x))
 			}
 		}
 		for _, h := range o.DetachHeights {
-			if h >= depth {
+			if h < 1 || h >= depth {
 				continue
 			}
 			mH := o.TapTreeRoot(h)
@@ -1443,6 +1487,9 @@ func (o CCVTreeOptions) TapTreeRoot(depth int) [32]byte {
 // the parent's option set compiled for depth h in the parent's numerics
 // (tools/layertree_ccv.py detached_taptree_root_ccv).
 func CCVDetachedTaptreeRoot(height int, opts CCVTreeOptions) [32]byte {
+	if height < 1 {
+		panic("script: detach height out of range")
+	}
 	return opts.TapTreeRoot(height)
 }
 
@@ -1471,7 +1518,7 @@ func CCVAllScripts(depth int, operatorKey [32]byte, sparse bool,
 	out["UPDATE"] = CCVUpdateScript(depth, operatorKey, sparse)
 	if !sparse {
 		for _, h := range evictHeights {
-			if h <= depth {
+			if h >= 1 && h <= depth {
 				out[itoa("EVICT_SUBTREE_", h)] = CCVEvictSubtreeScript(depth, h, operatorKey)
 			}
 		}

@@ -285,13 +285,115 @@ func TestPosLoMinimalDepth(t *testing.T) {
 		{0, 31, true}, {1, 31, true}, {27, 31, true},
 		// Not minimal (top bit set) at any depth.
 		{2, 28, false}, {2, 31, false}, {4, 31, false},
-		// Outside the 25 <= D <= 31 band of spec 4.5.
-		{27, 24, false}, {27, 32, false},
+		// Outside the 24 <= D <= 31 band of spec 4.5 (and at D = 24 nonce 27
+		// is at or above 2^24).
+		{27, 23, false}, {27, 24, false}, {27, 32, false},
 	}
 	for _, c := range cases {
 		if got := leaf(c.nonce).PosLoMinimal(c.depth); got != c.want {
 			t.Errorf("PosLoMinimal(nonce %d, D = %d) = %v, want %v",
 				c.nonce, c.depth, got, c.want)
+		}
+	}
+
+	// Sign-extension case on [2^23, 2^24): h[3] == 0x00 with h[2]&0x80 != 0
+	// is a canonically minimal 4-byte positive CScriptNum (0x00 is the
+	// mandatory positive sign-extension byte), so it is valid at every
+	// depth in [24, 31] and rejected outside [24, 31]. By contrast,
+	// h[3] == 0x00 with h[2]&0x80 == 0 has a non-minimal trailing zero byte
+	// and is rejected at every depth.
+	var signExtNonce, nonMinZeroNonce uint32
+	var foundSignExt, foundNonMin bool
+	for n := uint32(0); n < 100_000 && (!foundSignExt || !foundNonMin); n++ {
+		ph := leaf(n).PosHash()
+		if !foundSignExt && ph[3] == 0 && ph[2]&0x80 != 0 {
+			signExtNonce, foundSignExt = n, true
+		}
+		if !foundNonMin && ph[3] == 0 && ph[2]&0x80 == 0 &&
+			(ph[0]|ph[1]|ph[2]) != 0 {
+			nonMinZeroNonce, foundNonMin = n, true
+		}
+	}
+	if !foundSignExt || !foundNonMin {
+		t.Fatal("failed to find sign-extended and non-minimal pos_lo nonces")
+	}
+	for _, d := range []int{24, 25, 28, 31} {
+		if !leaf(signExtNonce).PosLoMinimal(d) {
+			t.Errorf("PosLoMinimal(sign-ext nonce %d, D = %d) = false, want true",
+				signExtNonce, d)
+		}
+		if leaf(nonMinZeroNonce).PosLoMinimal(d) {
+			t.Errorf("PosLoMinimal(non-minimal nonce %d, D = %d) = true, want false",
+				nonMinZeroNonce, d)
+		}
+	}
+	for _, d := range []int{0, 23, 32, 64} {
+		if leaf(signExtNonce).PosLoMinimal(d) {
+			t.Errorf("PosLoMinimal(sign-ext nonce %d, D = %d) = true, want false",
+				signExtNonce, d)
+		}
+	}
+}
+
+// TestDepth64SparseTree verifies that D = 64 sparse trees compute roots,
+// subtrees and paths across the entire [0, 2^64 - 1] position range without
+// 64-bit shift overflow (1 << 64 or (index + 1) << height wrapping to 0).
+func TestDepth64SparseTree(t *testing.T) {
+	tr := New(64)
+	if got := tr.Root(); got != EmptyNode(64) {
+		t.Fatalf("empty D=64 root = %+v, want EmptyNode(64)", got)
+	}
+
+	var key [32]byte
+	for i := range key {
+		key[i] = 0x02
+	}
+	mk := func(amount uint64, nonce uint32) *Leaf {
+		return &Leaf{
+			Amount: amount, ExitKey: key, OwnerKey: key,
+			EvictorKey: key, EvictAfter: 800_000, Nonce: nonce,
+		}
+	}
+
+	posLeft := uint64(5)
+	posRightLo := uint64(1) << 63
+	posRightMax := ^uint64(0)
+	tr.Leaves[posLeft] = mk(10_000, 1)
+	tr.Leaves[posRightLo] = mk(25_000, 2)
+	tr.Leaves[posRightMax] = mk(40_000, 3)
+
+	root := tr.Root()
+	if want := uint64(75_000); root.Sum != want {
+		t.Fatalf("D=64 root sum = %d, want %d", root.Sum, want)
+	}
+	leftHalf := tr.Subtree(63, 0)
+	rightHalf := tr.Subtree(63, 1)
+	if leftHalf.Sum != 10_000 || rightHalf.Sum != 65_000 {
+		t.Fatalf("D=64 halves = (%d, %d), want (10000, 65000)",
+			leftHalf.Sum, rightHalf.Sum)
+	}
+	if Parent(leftHalf, rightHalf) != root {
+		t.Fatal("Parent(Subtree(63,0), Subtree(63,1)) != Root()")
+	}
+	topPair := tr.Subtree(1, posRightMax>>1)
+	if topPair.Sum != 40_000 || topPair != Parent(EmptyLeaf, tr.Leaves[posRightMax].Node()) {
+		t.Fatalf("rightmost height-1 subtree mismatch: %+v", topPair)
+	}
+	if tr.Subtree(63, 2) != EmptyNode(63) || tr.Subtree(64, 1) != EmptyNode(64) {
+		t.Fatal("out-of-range subtrees at D=64 did not return EmptyNode")
+	}
+
+	for _, pos := range []uint64{posLeft, posRightLo, posRightMax} {
+		path := tr.Path(pos, 0)
+		if len(path) != 64 {
+			t.Fatalf("pos %d: path len = %d, want 64", pos, len(path))
+		}
+		folded, err := Fold(tr.Leaves[pos].Node(), path)
+		if err != nil {
+			t.Fatalf("pos %d: Fold: %v", pos, err)
+		}
+		if folded != root {
+			t.Fatalf("pos %d: folded %+v != root %+v", pos, folded, root)
 		}
 	}
 }

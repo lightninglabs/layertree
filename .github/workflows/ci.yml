@@ -14,6 +14,10 @@ jobs:
       - run: python3 tools/test_ccv.py
       - run: python3 tools/test_msu.py
       - run: python3 tools/test_chan.py
+      - run: python3 tools/test_options.py
+      - run: python3 tools/test_guards.py
+      - run: python3 tools/test_conformance.py
+      - run: python3 formal/check_obligations.py
       - run: python3 tools/gen_golden.py && git diff --exit-code spec/golden.json spec/test-vectors.json
   go:
     runs-on: ubuntu-latest
@@ -31,8 +35,10 @@ jobs:
       # Every transition the Go builders produce, in every tier, runs
       # through the Python simulator: the dump holds each signed witness
       # and the replay fails on any script failure or sighash mismatch.
-      - run: LAYERTREE_TXN_DUMP=txn-dump.json go test ./txn -run TestTransitionsEndToEnd
-      - run: python3 tools/replay_txn_dump.py txn-dump.json
+      # go test runs in ./txn, so the path has to be absolute, and a cached
+      # pass would not write the file.
+      - run: LAYERTREE_TXN_DUMP="$RUNNER_TEMP/txn-dump.json" go test -count=1 ./txn -run TestTransitionsEndToEnd
+      - run: python3 tools/replay_txn_dump.py "$RUNNER_TEMP/txn-dump.json"
   lean:
     runs-on: ubuntu-latest
     steps:
@@ -41,4 +47,36 @@ jobs:
         with:
           lake-package-directory: formal
           use-mathlib-cache: false
-      - run: cd formal && lake build 2>&1 | tee build.log && ! grep -q sorryAx build.log
+      # Without pipefail, tee's exit code would hide a failed build, and
+      # its log would have no audit lines for the grep to find.
+      - run: |
+          set -o pipefail
+          cd formal
+          lake build 2>&1 | tee build.log
+          ! grep -q sorryAx build.log
+  tla:
+    runs-on: ubuntu-latest
+    env:
+      TLA2TOOLS: ${{ github.workspace }}/tla2tools.jar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: gh release download v1.7.4 --repo tlaplus/tlaplus --pattern tla2tools.jar
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  tla2tools.jar" | sha256sum --check
+      - run: python3 formal/tla/check.py
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: dotnet tool install --global P --version 3.0.4
+      - run: echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+      - run: python3 formal/p/check.py

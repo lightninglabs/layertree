@@ -3,8 +3,8 @@
 ```
 Title:    LayerTree Channel Leaves
 Status:   Draft (normative appendix; spec/layertree.md 9.8 summarises it)
-Version:  0.5.2
-Requires: spec/layertree.md 0.13.0, FULL or MID tier (section C.7)
+Version:  0.7.0
+Requires: spec/layertree.md 0.17.0, FULL or MID tier (section C.7)
 License:  BSD-3-Clause
 ```
 
@@ -286,15 +286,24 @@ be signed before the funding output exists inherits it:
 | update `n` | yes | `SEL_CHAN_UPD` signature |
 | settlement `n` | yes | `SEL_CHAN_SET` signature |
 | HTLC resolution | **no** (C.4.2) | ordinary BIP-341 signature at spend time |
-| pre-signed second-stage HTLC (optional) | yes | `SEL_CHAN_SET` signature |
+| pre-signed second-stage HTLC, 1 input (optional) | yes | `SEL_CHAN_SET` signature |
+| pre-signed second-stage HTLC, `> 1` inputs (optional) | yes | `(SEL_CHAN_SET & ~INPUTSELECT_CURRENT) \| INPUTSELECT_ALL \| CURR_INPUT_NUMBER` signature |
 
 The design of C.4 avoids pre-signed second-stage transactions entirely, which
 is possible precisely because there is no penalty mechanism. Implementations
-that do want them (to aggregate several HTLC claims into one transaction, or
-to impose a delay on a claim) MUST sign them with `SEL_CHAN_SET`; the
-scriptPubKey commitment then binds each second-stage transaction to the exact
-HTLC output it resolves, since the HTLC output's script embeds the payment
-hash and expiry.
+that do want single-input second-stage claims (for example to impose a
+relative delay on a claim) MAY sign them with `SEL_CHAN_SET` only when the
+transaction commits `num_inputs = 1`; the scriptPubKey and amount commitments
+then bind that input to the exact HTLC output it resolves. `SEL_CHAN_SET`
+uses `INPUTSELECT_CURRENT` without `CURR_INPUT_NUMBER`, so it MUST NOT be
+used on any transaction with `num_inputs > 1`: on two identical multi-part
+HTLC shards `(amount, scriptPubKey)`, a `SEL_CHAN_SET` signature for one
+shard would verify on both inputs and burn the second shard to fees, and a
+small shard's signature could be paired with an unrelated input. Any
+pre-signed second-stage transaction that aggregates `> 1` HTLC inputs MUST
+replace `INPUTSELECT_CURRENT` with `INPUTSELECT_ALL` and include
+`CURR_INPUT_NUMBER`, committing every input's sequence, amount and
+scriptPubKey together with the spending input's index.
 
 ## C.3 Channel state machine
 
@@ -424,26 +433,41 @@ Because there is no punishment, `to_owner` and `to_cp` are plain key outputs
 with no relative timelock: the `csv_delay` on `U_n` is the entire dispute
 window.
 
-**Dust floor.** Every output other than the anchor MUST be at least
-`DUST_CHAN`, a channel parameter agreed at opening like `evict_after`
-(C.5.1) and, like it, outside `chan_id`. It MUST NOT be below the P2TR dust
-threshold under Bitcoin Core's default dust relay fee, 330 sat, and that
-value is RECOMMENDED. A balance or HTLC below `DUST_CHAN` MUST be omitted
+**Dust floor and anchor cap.** Every output other than the anchor MUST be at
+least `DUST_CHAN`, a channel parameter agreed at opening like `evict_after`
+(C.5.1) and, like it, outside `chan_id`. `DUST_CHAN` MUST satisfy
+`330 <= DUST_CHAN <= 10,000` (`MAX_DUST_CHAN = 10,000`), where 330 sat is the
+P2TR dust threshold under Bitcoin Core's default dust relay fee (the
+RECOMMENDED value), and MUST be strictly less than `C` (`C < 2^51`, 5.2). A
+balance or HTLC below `DUST_CHAN` MUST be omitted
 from `settle_n` and its value added to the anchor output, which therefore
 carries the sum of the trimmed amounts and is the 0-value ephemeral output
-only when nothing is trimmed. Trimming is decided when the state is signed,
+only when nothing is trimmed. In every state, the post-trim anchor amount
+`C - b_U - b_V - Σ htlc_j` MUST be strictly less than `C` and MUST NOT exceed
+`16 * (DUST_CHAN - 1)` (`MAX_TRIMMED_OUTPUTS = 16`, 5,264 sat at
+`DUST_CHAN = 330`), and HTLC identifiers within a state MUST be distinct;
+implementations MUST reject any state proposal that exceeds this anchor cap,
+so that a malformed proposal cannot divert arbitrary channel capacity into the
+keyless `P2A` output. Trimming is decided when the state is signed,
 since the output set is committed: the `StateProposal` of C.12 carries the
 post-trim settlement outputs (a zero balance is an omitted output), not
 ledger balances, so the proposer trims before sending and the receiver's
-`Validate` checks the floor without trimming. BOLT-3 trims into fees, which a zero-fee
+`Validate` checks the floor and anchor cap without trimming. BOLT-3 trims into fees, which a zero-fee
 transaction cannot do: the settlement's fee is its anchor child's (C.5.5),
 and a transaction with a 0-value anchor is relayed only if it pays no fee
 and carries no other dust output. A sub-dust balance beside the anchor,
 which is what state 1 of every single-funded channel (C.5.1 model (ii),
 `b_V = 0`) would otherwise be, is a settlement no default node relays, and
 it leaves the capacity stranded at `U_n` for as long as the parties do not
-cooperate (`design/audit/channels.md`, B1). The reference `settle_outputs`
-and `StateProposal.Validate` in `msg/chan.go` enforce the floor (C.12).
+cooperate (`design/audit/channels.md`, B1). Because `P2A` (`OP_1 <0x4e73>`) is
+keyless, when two or more sub-dust outputs are trimmed into it (for example
+`658` sat from two trimmed outputs at `DUST_CHAN = 330`) any zero-capital
+third party can broadcast a `v3` TRUC child sweeping that trimmed value while
+occupying `settle_n`'s single TRUC child slot; the honest party can still
+replace that child under TRUC fee-replacement rules when bumping `settle_n`,
+and implementations SHOULD avoid accumulating many trimmed HTLCs in one state.
+The reference `settle_outputs` and `StateProposal.Validate` in `msg/chan.go`
+enforce the floor and anchor cap (C.12).
 
 ### C.3.5 State encoding and lock-time ranges
 
@@ -454,15 +478,34 @@ channel leaf and MUST NOT be confused:
 | value | range | transaction | rule |
 |---|---|---|---|
 | `evict_after` | height (`< 500,000,000`, 5.2) | the `EXIT`/`EVICT_SUBTREE` that spends the **tree output** | 7.2 rule 4 |
-| `S + n` | timestamp | `update_n`, which spends the **funding or update output** | C.3.3 |
-| `cltv_expiry` | height | HTLC timeout sweep, which spends a **settlement output** | C.4.1 |
+| `S + n` | timestamp (`500,000,001 <= S + n < currentMTP`, `1 <= n <= 2^30`) | `update_n`, which spends the **funding or update output** | C.3.3 |
+| `cltv_expiry` | height (`< 500,000,000`) | HTLC timeout sweep, which spends a **settlement output** | C.4.1 |
 
 They never collide because they are lock times of three different
-transactions. `OP_CHECKLOCKTIMEVERIFY` fails when the operand and
-`nLockTime` are in different ranges (10.6), so pushing `S+n+1` in `REBIND_n`
-also *forces* the update transaction into the timestamp range, which in turn
-makes it always final: `S + n` seconds is a date in 1985. The state number is
-bounded by `2^32 − 1 − S ≈ 3.79·10^9`, which is not a practical limit.
+transactions, provided each stays strictly within its BIP-65 domain.
+Every HTLC's `cltv_expiry` MUST be strictly less than `S` (`500,000,000`),
+and implementations MUST reject `cltv_expiry >= 500,000,000` when decoding,
+proposing, validating or building `HTLC_TIMEOUT`: an unchecked value of
+`500,000,000` or more numerically exceeds `tip + cltv_expiry_delta` at block
+heights below `500,000,000` yet is evaluated by `OP_CHECKLOCKTIMEVERIFY` as a
+1985 Unix timestamp that has already passed, allowing an immediate timeout
+sweep the block after `settle_n` confirms.
+
+Pushing `S + n + 1` in `REBIND_n` forces `update_n` into the timestamp range,
+where BIP-113 makes `update_n` consensus-final if and only if `S + n` is
+strictly less than the chain's median time past (`currentMTP`). Moreover,
+under tapleaf `0xC0` (`CScriptNum`), an operand `S + n + 1 >= 2^31` requires
+five bytes instead of four (C.7). Consequently:
+
+1. `n` MUST satisfy `1 <= n <= MAX_STATE` where `MAX_STATE = 2^30`
+   (`1,073,741,824`), so `S + n + 1 <= 1,573,741,825 < 2^31` always encodes
+   in four bytes in both `0xC2` and `0xC0` (`REBIND_n` is 81 bytes in both)
+   and lies in 2019, well below current mainnet `MTP`;
+2. signers MUST verify `S + n < currentMTP` before signing or accepting state
+   `n`, since a future timestamp would leave `update_n` non-final until that
+   date and let a counterparty settle an earlier revoked state first; and
+3. state numbers within an epoch MUST start at `n = 1` on open or splice and
+   advance sequentially (`n = prev_n + 1`), rejecting state jumps.
 
 ### C.3.6 Signing order
 
@@ -480,6 +523,21 @@ the funds. A party MUST NOT send its partial signature for `update_{n+1}`
 before it holds the counterparty's partial signature for `settle_{n+1}`.
 Both parties MUST retain `update_n`, `settle_n` and their signatures for the
 current `n` until the channel is closed.
+
+**Nonces.** A MuSig2 nonce MUST sign at most one session, where a session is
+everything else the partial signature depends on: the aggregate nonce, the
+aggregate key after tweaks and the message. Partial signatures over two
+sessions under one nonce reveal the signing key. Before it releases a partial
+signature, a party MUST durably record which session its nonce signs, and it
+MUST NOT sign another session under that nonce afterwards, including after a
+restart, in another round for the same state, or for another channel under
+the same key. Repeating the recorded session is safe, since it produces the
+same partial signature, and is how a party retransmits after a crash. A
+record held only in memory does not satisfy this rule, and neither does one
+restored from a backup older than the last signature: a party that restores
+one MUST discard every unused nonce it has shared. `NonceJournal` in
+`msg/nonce.go` is the record, and `SigningRound.Send` refuses to proceed
+without one.
 
 ## C.4 HTLCs and routing
 
@@ -499,6 +557,9 @@ HTLC_TIMEOUT  (40 bytes)                     # witness: <X_sig>
 <cltv_expiry> OP_CHECKLOCKTIMEVERIFY OP_DROP # height range
 <X_claim> OP_CHECKSIG
 ```
+
+`cltv_expiry` MUST satisfy `0 < cltv_expiry < 500,000,000` (C.3.5), so the
+timeout path is strictly height-locked under BIP-65.
 
 ### C.4.2 No second-stage transactions are needed
 
@@ -581,12 +642,33 @@ assumption [C], `Delta_L · (ceil((beta + q) / kappa) + 1)`, where `q` is
 the number of leaves that may need to exit ahead of this one in the same
 window, `kappa` the spends of one tree output that confirm per block under
 relay policy and `beta` the conflicting spends an adversary gets confirmed
-first. At `Delta_L = 1`, `G_exit = 72` therefore covers
-`beta + q ≤ 71 · kappa`: about 1,775 channel leaves at `kappa = 25` and
-`beta = 0`. A tree whose channel leaves outnumber that, or whose members
-must outbid a contending counterparty (`beta > 0`), MUST use a larger
-`G_exit`, growing by `Delta_L` for every further `kappa` leaves, and so a
-larger `cltv_expiry_delta`, or be sharded or detached (C.9.5, 10.5).
+first. In the unpinned cooperative-relay case (`kappa = 25`, `beta = 0`,
+`Delta_L = 1`), `G_exit = 72` covers `beta + q ≤ 71 · kappa`, about 1,775
+channel leaves. However, tree transitions use `nVersion = 2` and leave extra
+change and payout outputs unconstrained (7.1 rule 7), so any participant can
+attach a large unconfirmed child (up to about 99 kvB) to an unconfirmed
+transition's change or payout output that it controls, saturating Bitcoin
+Core's 101 kvB descendant and cluster size limit, blocking mempool children
+of `vout[0]` until that transition confirms, and collapsing `kappa` from
+`25` to `1` (10.5). Where an uncooperative party can do this,
+implementations MUST size HTLC admission under `kappa = 1`, with
+
+```
+beta + q  <=  G_exit / Delta_L - 1
+```
+
+or MUST pre-detach cohorts (`DETACH_h`, 7.10) into tree outputs that each
+satisfy it, before accepting long-lived HTLCs (C.9.5). At `G_exit = 72` and
+`Delta_L = 1` the right-hand side is 71, and that is the budget for `beta`
+and `q` together, **not** a number of channel leaves. Each pinning
+transition is itself a conflicting spend and counts in `beta` (10.5), so
+`beta = 0` MUST NOT be used for this bound: an adversary that can afford
+`beta = 20` leaves room for 51 queued leaves, and one that can afford 72
+leaves room for none. `Delta_L` MUST cover a pin that lasts several blocks:
+at `Delta_L = 3` the budget is 23. A deployment MUST state the `beta` and
+`Delta_L` it assumes and the replacement fee its members can pay. Without
+that fee there is no bound, and a detached cohort bounds only `q`: its own
+output can be pinned the same way.
 
 `beta_chan` is the channel's own contention term. An `update_m` binds to
 `U_j` for every `j < m` (C.3.3), so a counterparty holding the signed
@@ -638,9 +720,13 @@ A channel leaf is created by an ordinary `JOIN` (7.3) whose new leaf carries
 the channel's `exit_key`. The whole channel is set up *before the leaf
 exists*, which is possible only because the signatures are rebindable:
 
-1. the parties agree `C`, the opening balances, `csv_delay`, `evict_after`,
-   `epoch = 0`, and the keys of C.1.1; the operator allocates `nonce` (dense)
-   or the derived position is computed (sparse);
+1. the parties agree `C` (`DUST_CHAN < C < 2^51`), the opening balances,
+   `csv_delay` (`0 < csv_delay < 2^16`), `evict_after` (`< 500,000,000`),
+   `epoch = 0` (opening proposals with `epoch != 0` MUST be rejected), and
+   the keys of C.1.1; the operator allocates a fresh `nonce` (dense) or the
+   derived position is computed from a fresh `nonce` (sparse), and at least
+   one of `nonce` or `P_chan` MUST be fresh across every channel ever opened
+   under `(tree_id, owner_key)`;
 2. they compute `chan_id`, `ctx_upd`, `ctx_set`, `UPD_F`, and hence
    `exit_key`;
 3. they exchange MuSig2 signatures for `settle_1` then `update_1` (C.3.6);
@@ -684,9 +770,13 @@ force-close, and no relative timelock.
 
 Normatively, for a splice from `(C, epoch)` to `(C', epoch+1)`:
 
-1. the parties MUST derive a new `chan_id` (new `C'` and `epoch`), hence new
-   `ctx_*`, hence a new `exit_key`; `new_leaf.exit_key` MUST differ from
-   `old_leaf.exit_key`;
+1. `epoch` MUST be strictly less than `2^32 - 1` (`0xFFFFFFFF`); a channel
+   at `epoch = 2^32 - 1` MUST NOT be spliced further (implementations MUST
+   reject `epoch` wraparound to `0`, which would collide `chan_id` and
+   `exit_key` with epoch `0` whenever `C'` revisits the initial capacity and
+   revive revoked epoch-0 states). The parties MUST derive a new `chan_id`
+   (new `C'` and `epoch + 1`), hence new `ctx_*`, hence a new `exit_key`;
+   `new_leaf.exit_key` MUST differ from `old_leaf.exit_key`;
 2. they MUST exchange `settle_1'` and `update_1'` signatures for the new
    channel at capacity `C'` **before** either signs the `UPDATE`;
 3. the state number MAY restart at 1 for the new epoch, since no state of the
@@ -720,7 +810,11 @@ Three forms, in increasing cost:
   (≈ 1,030 vB at `D = 16` dense on the model of section 11, which prices an
   `UPDATE` without a payout, plus 43 vB when the operator's `b_V` is paid
   out in the same transaction), and the user is left with a leaf that exits
-  in one transaction.
+  in one transaction. If a channel is later reopened in the same tree
+  lineage (`tree_id`), the parties MUST choose a fresh `nonce` or a fresh
+  `P_chan` (C.5.1): reopening at `epoch = 0` with the closed channel's
+  `(owner_key, nonce, P_chan, C, csv_delay)` would reproduce its `chan_id`
+  and `exit_key` and allow revoked pre-close states to replay.
 * **On-chain cooperative close**: only after the funding output has already
   materialised; the key path of `P_chan` spends it in ~110 vB.
 
@@ -1011,13 +1105,27 @@ user's key. Two consequences:
   that the taptree carries no plain `REWRITE_h`, only `REWRITE_h^x`
   (7.9 rule 7) or no rewrite at all.
 
-### C.6.7 Cohorts and lease renewal
+### C.6.7 Cohorts, lease renewal and slot relocation
 
 Because `chan_id` (C.2.2) excludes `evict_after`, an `UPDATE` that renews the
-lease leaves every signed channel state valid and requires no channel-level
-action beyond both parties co-signing the transition. Renewal and splicing
-are the same transition with different fields; only splicing (which changes
-`C`) forces a new epoch and a re-signing of state.
+lease in place leaves every signed channel state valid and requires no
+channel-level action beyond both parties co-signing the transition. Renewal
+in place and splicing are the same transition with different fields;
+changing `C` forces a new epoch and a re-signing of state.
+
+By contrast, parties MUST NOT relocate a channel leaf from one position to
+another inside `REWRITE_h` or `REWRITE_h^x` (setting `old_i = L, new_i = E_0`
+at the old slot and `old_j = E_0, new_j = L` at the new slot) without
+advancing `epoch` and rotating `chan_id` and `exit_key` as in a splice
+(C.5.2): under 7.9 rule 5, emptying `old_i` forces the rewrite transaction to
+materialise an on-chain `P2TR(exit_key)` payout output of amount `C` at the
+same time `new_j` keeps the identical `exit_key` live in the tree, creating
+twin funding outputs under one `chan_id` against which revoked states can be
+replayed. Moving a channel leaf across slots or cohorts MUST either follow
+C.5.2's epoch rotation (with a fresh `exit_key` at the destination so the
+payout of the old slot is spent cooperatively before or during the move) or
+close to a plain leaf first (C.5.3) and reopen under a fresh `nonce` or
+`P_chan`.
 
 ## C.7 Tier analysis
 
@@ -1033,14 +1141,17 @@ The channel scripts of C.3 use no BIP-441 numerics, no splice opcode beyond
 MID tiers. The tapleaf version differs (`0xC2` / `0xC0`), and so does the
 encoding of a number whose minimal form differs between BIP-441 and
 `CScriptNum`: `csv_delay = 144` is one byte in `SETTLE_n` under `0xC2` and two
-under `0xC0` (C.3.3). The state operands `S + n + 1` are four bytes in both.
+under `0xC0` (C.3.3). The state operands `S + n + 1` are four bytes in both because `n <= 2^30`
+keeps `S + n + 1 <= 1,573,741,825 < 2^31` (C.3.5).
 
 Under `0xC0` every stack element is limited to 520 bytes, and that includes
 the `OP_TX` collation and `ctx || collation` after `OP_CAT`. A settlement
-collation is `70 + 43k` bytes for `k` P2TR outputs beside the anchor (`156 +
-43h` with both balances present and `h` HTLC outputs; a trimmed or zero
-balance is an omitted output, C.3.4), so a MID channel can carry at most
-seven HTLC outputs beside two balances, or eight beside one, in one state. A MID implementation MUST NOT sign a state whose settlement
+collation is `70 + 43k` bytes for `k` P2TR outputs beside the anchor while
+`k + 1 < 253` (`72 + 43k` at `k + 1 >= 253`, where `cs(num_outputs)` widens
+from 1 byte to 3 bytes; `156 + 43h` with both balances present and `h < 250`
+HTLC outputs; a trimmed or zero balance is an omitted output, C.3.4), so a
+MID channel can carry at most seven HTLC outputs beside two balances, or
+eight beside one, in one state. A MID implementation MUST NOT sign a state whose settlement
 collation exceeds 488 bytes: its `SETTLE_n` could never succeed, and the
 state's funds would be recoverable only by the cooperative key path. FULL has
 no such limit. The tier of the
@@ -1071,7 +1182,7 @@ taptree also contains a unilateral recovery path such as
 | Interactive signing to create the host | none — the covenant enforces the root | all round participants sign the tree | all `N` participants sign, and re-sign for every membership change |
 | One unresponsive member | affects nobody; evict after `evict_after` | round expiry forces the whole tree on-chain | blocks every factory-level update |
 | Host expiry | none; per-leaf lease, renewable by `UPDATE` | per round; VTXOs must be refreshed | per factory |
-| Channel lifetime | unbounded, survives lease renewal | bounded by the round; the channel must be re-created each refresh | bounded by the factory |
+| Channel lifetime | bounded only by `2^30` states per epoch (splicing resets to 1), survives lease renewal | bounded by the round; the channel must be re-created each refresh | bounded by the factory |
 | Resizing a channel | `UPDATE`: one transition, no downtime, no timelock | new round | factory-level re-signing by all `N` |
 | Who must be online to close | the two channel parties | the two parties, plus the tree must be unrolled | the two parties, plus the factory must be published |
 
@@ -1143,12 +1254,20 @@ funded UTXO, since C.5.5 makes anchor children mandatory.
 In a tree created with `EXIT_K^t` (7.2 rule 7) the same tower MAY also
 hold the leaf's exit authorisation, the owner's signature over
 `H_exit(tree_id || body(leaf))`, the leaf without its amount (5.1),
-together with the leaf, its sibling path and the tree's `m`. The tower
-can then start a unilateral close with the owner offline, not only
+together with the leaf, its sibling path and the tree's `m`. When it does,
+the owner MUST also provision the tower with the host tree's full creation
+option set `TreeOptions` (6.2, 9.1), or with precomputed
+`(h, m_h, exit_script_h, control_block_h)` tuples for every supported
+`DETACH_h` height `h`: `m` is a Merkle root from which a detached child's
+taptree root `m_h` cannot be derived, so without the option set (or the
+precomputed child scripts and control blocks) an operator-initiated
+`DETACH_h` (7.10) moving the cohort to `vout[1]` at depth `h` would leave
+the tower unable to construct the child's `EXIT_1^t` witness. With them, the
+tower can start a unilateral close with the owner offline, not only
 finish one: it builds the exact-payout exit from its funded UTXO,
-rebuilds it against the new root if a competing spend confirms first
-(9.7), and follows with `update_n` and `settle_n` on the funding output
-the exit creates. The authorisation is a bearer exit right (7.2 rule 7),
+follows `DETACH_h` to `vout[1]` under `m_h` and rebuilds against the new
+root if a competing spend confirms first (9.7), and follows with `update_n`
+and `settle_n` on the funding output the exit creates. The authorisation is a bearer exit right (7.2 rule 7),
 so it SHOULD go to this tower and nobody else, and never to the
 counterparty of a leased leaf (C.6.4); it is void after a splice or
 lease renewal (`UPDATE` changes the leaf's body), so the owner hands the
@@ -1177,24 +1296,25 @@ latency is `Delta(q)` under the contention assumption [C] of 10.5:
 `Delta_L · (ceil((beta + q) / kappa) + 1)` blocks, with `kappa` the spends
 of one output that confirm per block under relay policy (25 under Bitcoin
 Core's ancestor and descendant count limits before 31.0, at most 64 under
-the cluster limit since, and the lower of what a deployment's relay peers
-enforce, 10.5) and `beta` the conflicting spends an adversary gets
-confirmed ahead of the honest one. Cooperatively (`beta = 0`, `kappa = 25`,
-`Delta_L = 1`) that is about 25 channel force-closes per block, so a tree
-hosting 10,000 channel leaves needs about 400 blocks, the better part of
-three days, to force-close all of them, during which HTLC deadlines
-continue to run (C.4.4). That figure is a cooperative-case drain time, not
-a bound: the counterparty of a channel leaf is normally the operator,
-which can issue competing spends of the tree output, so the budget of
-C.4.4 holds only while the member can outbid them, which is what `beta`
-assumes. This is the channel-leaf form of the contention problem of 10.5
-and it is the strongest argument for sharding a deployment into several
-trees: the exit throughput of a tree, not its depth, bounds how many
-channels it should host. Operators SHOULD size trees so that
-`beta + leaves ≤ (G_exit / Delta_L − 1) · kappa`, which at `beta = 0` and
-`Delta_L = 1` with the budget of C.4.4 is
-`leaves / kappa < cltv_expiry_delta − csv_delay − 3 − G_sweep`, and SHOULD
-prefer cooperative `EXIT_K` batching whenever users are responsive.
+the cluster limit since, the lower of what a deployment's relay peers
+enforce, and `1` whenever an unconfirmed `nVersion = 2` transition has its
+101 kvB descendant or cluster limit saturated by a large child attached to a
+free payout or change output, C.4.4, 10.5) and `beta` the conflicting spends
+an adversary gets confirmed ahead of the honest one. Cooperatively
+(`beta = 0`, `kappa = 25`, `Delta_L = 1`) that is about 25 channel
+force-closes per block, so a tree hosting 10,000 channel leaves needs about
+400 blocks, the better part of three days, to force-close all of them, during
+which HTLC deadlines continue to run (C.4.4). That figure is an unpinned
+cooperative-case drain time, not an adversarial bound: the counterparty of a
+channel leaf is normally the operator, which can both issue competing spends
+of the tree output (`beta`) and stuff descendants on unconfirmed transitions
+(`kappa = 1`), so worst-case HTLC deadline safety requires
+`beta + leaves <= G_exit / Delta_L - 1`, with every pinning transition
+counted in `beta` and `Delta_L` covering pins that last several blocks, or
+pre-detaching cohorts via `DETACH_h` until each output satisfies it
+(C.4.4, which works the figures). Operators SHOULD size trees accordingly
+and SHOULD prefer
+cooperative `EXIT_K` batching whenever users are responsive.
 
 ### C.9.6 Fee bumping and pinning
 
@@ -1295,7 +1415,7 @@ normative script claim above is backed by one of these files.
 |---|---|
 | `tools/script_sim.py` | `OP_CHECKSEQUENCEVERIFY` (BIP-112, the script half) and `OP_TX` with `TXSELECT_COLLATE` laid out as [C-A1]; `collate()` is also the off-chain serialiser |
 | `tools/layertree_chan.py` | generators for `UPD_F`, `REBIND_n` and `SETTLE_n` with stack comments, `chan_id` / `ctx_upd` / `ctx_set`, `msg_upd` / `msg_set`, the funding and update output keys, the update and settlement templates of C.3.3 and C.3.4, HTLC outputs (the C.4.1 leaves are imported from `tools/layertree_scripts.py`), and the two deadline budgets of C.4.4 |
-| `tools/test_chan.py` | the whole state machine on a chain model: 220 checks |
+| `tools/test_chan.py` | the whole state machine on a chain model: 235 checks |
 | `script/chan.go` | the Go mirror, byte-exact against the `chan` section of `spec/golden.json` in both tapleaf versions, with `ChanCollate` and the signed messages |
 | `msg/chan.go` | TLV messages: `ChanOpen` (with `DUST_CHAN`), `StateProposal` whose `Validate` applies the dust floor of C.3.4 and the `0xC0` collation limit of C.7, `StateSig` with the `SigningRound` order check of C.3.6, `HtlcAdd` with `CheckDeadline` counting the C.4.4 budget from the lease when it is later than the tip (C.6.4), `HtlcFulfill`, `HtlcFail`, `RebindAnnounce` (C.5.4) and `SpliceProposal` (C.5.2) |
 

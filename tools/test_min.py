@@ -223,9 +223,114 @@ def test_split(depth, verbose=True):
     return script, wit, it
 
 
+def test_covenant_hardening_min(depth=4):
+    """Regression checks for MIN:
+      * NONNEG on seq_num in 0xC0 carve_source (honest seq=129 -> 130 passes,
+        negative seq_num 0x81 [129 -> 0] and 0x82 [130 -> 129] rejected);
+      * OP_SIZE checks in sighash_tail rejecting cross-field 32-byte splicing,
+        1-input / 3-input witness slices, and 11-input output-unbinding."""
+    split_script = assemble(N.split_script(depth), "c0")
+    split_lh = lt.tapleaf_hash(split_script, 0xc0)
+    m = lt.taptree_root([split_lh, lt.sha256(b"other leaf")])
+    op_pk = pubkey_x(sk("operator"))
+
+    def mutate(ctx, i):
+        ctx.sequences[1] = 0xfffffffd - i
+
+    def run_split(ctx, wit):
+        Interp(ctx, mode="c0").run(split_script, wit)
+
+    # Honest seq=129 -> 130 on MIN SPLIT.
+    src129 = lt.Leaf(50_000, pubkey_x(sk("src-exit")), pubkey_x(sk("src-owner")), op_pk, 800_000, 1, 129)
+    claim = carve_of(src129, "bob", 10_000)
+    tree = lt.Tree(depth); tree.leaves = {0: src129, 7: mk_leaf("operator", 100_000)}
+    root = tree.root()
+    src130 = src129.with_amount_seq(40_000, 130)
+    t_ok = lt.Tree(depth); t_ok.leaves = {0: src130, 7: tree.leaves[7]}
+    cpath = t_ok.path(3); t_ok.leaves[3] = claim; r_ok = t_ok.root()
+    spath = tree.path(0)
+    ctx_ok = TxContext([(root[1], lt.tree_spk(root[0], m)), (5_000, P2WPKH)],
+                       [(r_ok[1], lt.tree_spk(r_ok[0], m)), (400, P2WPKH)], tapleaf_hash=split_lh)
+    e31_ok, _ = N.grind(ctx_ok, mutate)
+    sig_ok = schnorr_sign(ctx_ok.sighash(), sk("src-owner"))
+    wit_ok = (N.raw_pieces(ctx_ok, e31_ok, 1) + list(M.pad(r_ok[1])) +
+              M.w_levels(cpath, lt.EMPTY_NODE, claim.node(), False) +
+              list(M.pad(root[1])) + M.w_levels(spath, src129.node(), src130.node(), False) +
+              M.w_leaf(src129) + M.w_leaf(claim) + M.w_carve_extras(src129, claim) +
+              [sig_ok, root[0], m])
+    run_split(ctx_ok, wit_ok)
+    check(True, "min: honest SPLIT at seq=129 -> 130 succeeds")
+
+    # Negative seq_num on MIN SPLIT: 129 -> 0 (0x81) and 130 -> 129 (0x82).
+    for old_seq, neg_seq_num, forged_new_seq in ((129, b"\x81", 0), (130, b"\x82", 129)):
+        src_b = lt.Leaf(50_000, pubkey_x(sk("src-exit")), pubkey_x(sk("src-owner")), op_pk, 800_000, 1, old_seq)
+        tb0 = lt.Tree(depth); tb0.leaves = {0: src_b, 7: tree.leaves[7]}
+        rt = tb0.root()
+        forged_src2 = src_b.with_amount_seq(40_000, forged_new_seq)
+        tb1 = lt.Tree(depth); tb1.leaves = {0: forged_src2, 7: tree.leaves[7]}
+        cp = tb1.path(3); tb1.leaves[3] = claim; rb = tb1.root()
+        sp = tb0.path(0)
+        ctx_b = TxContext([(rt[1], lt.tree_spk(rt[0], m)), (5_000, P2WPKH)],
+                          [(rb[1], lt.tree_spk(rb[0], m)), (400, P2WPKH)], tapleaf_hash=split_lh)
+        e31_b, _ = N.grind(ctx_b, mutate)
+        sig_b = schnorr_sign(ctx_b.sighash(), sk("src-owner"))
+        z_new, w_new = (bytes(4), b"") if forged_new_seq == 0 else (bytes(3), bytes(1))
+        forged_extras = ([neg_seq_num, bytes(3), bytes(1), z_new, w_new] +
+                         list(M.pad(40_000)) + [M.scriptnum(src_b.evict_after), *M.pad(src_b.evict_after),
+                                                M.scriptnum(claim.evict_after), *M.pad(claim.evict_after)])
+        wit_b = (N.raw_pieces(ctx_b, e31_b, 1) + list(M.pad(rb[1])) +
+                 M.w_levels(cp, lt.EMPTY_NODE, claim.node(), False) +
+                 list(M.pad(rt[1])) + M.w_levels(sp, src_b.node(), forged_src2.node(), False) +
+                 M.w_leaf(src_b) + M.w_leaf(claim) + forged_extras + [sig_b, rt[0], m])
+        expect_fail(lambda c=ctx_b, w_=wit_b: run_split(c, w_),
+                    f"min: SPLIT rejects negative seq_num ({old_seq} -> {forged_new_seq})")
+
+    # sighash_tail OP_SIZE checks on raw_pieces:
+    # raw_pieces layout (indices 0..8):
+    # [0: e31, 1: sha_seqs(32), 2: tapleaf(32), 3: sha_prevouts(32),
+    #  4: ver(4), 5: lock(4), 6: spk_in1_ser(non-empty), 7: amt_in1(8), 8: extra_outs]
+    # (a) Cross-field splice preserving concatenation: sha_seqs=b"" + 64B tapleaf (11-input splice shape).
+    w_splice_seq = list(wit_ok)
+    w_splice_seq[1] = b""
+    w_splice_seq[2] = wit_ok[1][-27:] + b"\x02\x00\x00\x00\x00" + wit_ok[2]
+    expect_fail(lambda: run_split(ctx_ok, w_splice_seq),
+                "min: sighash_tail rejects sha_seqs=empty + 64-byte tapleaf splice")
+
+    # (b) Cross-field splice on ver / lock (0B ver + 8B lock, or 3B ver + 5B lock).
+    for v_len in (0, 3, 5):
+        w_vl = list(wit_ok)
+        joined = wit_ok[4] + wit_ok[5]
+        w_vl[4], w_vl[5] = joined[:v_len], joined[v_len:]
+        expect_fail(lambda w_=w_vl: run_split(ctx_ok, w_),
+                    f"min: sighash_tail rejects ver len {v_len} / lock len {8 - v_len} splice")
+
+    # (c) Wrong-width sha_prevouts (31B / 33B), amt_in1 (0B 1-input / 16B 3-input), and empty spk_in1_ser.
+    for idx, bad_val, label in ((3, bytes(31), "31-byte sha_prevouts"),
+                                (3, bytes(33), "33-byte sha_prevouts"),
+                                (6, b"", "empty spk_in1_ser (1-input splice)"),
+                                (7, b"", "empty amt_in1 (1-input splice)"),
+                                (7, bytes(16), "16-byte amt_in1 (3-input splice)")):
+        w_bad = list(wit_ok)
+        w_bad[idx] = bad_val
+        expect_fail(lambda w_=w_bad: run_split(ctx_ok, w_),
+                    f"min: sighash_tail rejects {label}")
+
+    # (d) 11-input MIN SPLIT transaction attempting output-unbinding witness splice.
+    ins_11 = [(root[1], lt.tree_spk(root[0], m))] + [(1_000, P2WPKH)] * 10
+    ctx_11 = TxContext(ins_11, [(1, P2WPKH)], version=1, tapleaf_hash=split_lh)
+    w_11 = list(wit_ok)
+    w_11[1] = b""
+    w_11[2] = lt.sha256(b"".join(lt.le64(a) + lt.compact_size(len(s)) + s for a, s in ctx_11.outputs))[5:] + b"\x02\x00\x00\x00\x00" + split_lh
+    w_11[6] = b"".join(lt.compact_size(len(s)) + s for _, s in ins_11[1:])
+    w_11[7] = b"".join(lt.le64(a) for a, _ in ins_11[1:])   # 80 bytes != 8 bytes
+    expect_fail(lambda: run_split(ctx_11, w_11),
+                "min: 11-input SPLIT output-unbinding splice rejected by OP_SIZE checks")
+
+
 if __name__ == "__main__":
     test_min(16)
     test_split(4, verbose=False)
     test_split(16)
+    test_covenant_hardening_min(4)
     print(f"\n{TS.CHECKS} checks, {TS.FAILS} failures")
     sys.exit(1 if TS.FAILS else 0)

@@ -230,11 +230,11 @@
       },
       {
         "title": "A hash-locked merge voucher",
-        "caption": "A payment of 3 reaches the operator for each of A, B and C. Each recipient draws a preimage and the operator signs a voucher against its P: raise the sibling L to 7, locked to the payment hash. The voucher can only move value from P into L, which the recipient alone can exit, and it needs no signature from anyone but the operator. The recipient checks the pair and the voucher against the confirmed tree before going on.",
+        "caption": "A payment of 3 reaches the operator for each of A, B and C. Each recipient draws a preimage and the operator signs a voucher against its P: lower P to 7 and give the difference to its sibling L, locked to the payment hash. The voucher can only move value from P into L, which the recipient alone can exit, and it needs no signature from anyone but the operator. The recipient checks the pair and the voucher against the confirmed tree before going on.",
         "ops": [
-          {"op": "badge", "pos": 0, "text": "L to 7, hash", "kind": "hash"},
-          {"op": "badge", "pos": 2, "text": "L to 7, hash", "kind": "hash"},
-          {"op": "badge", "pos": 4, "text": "L to 7, hash", "kind": "hash"}
+          {"op": "badge", "pos": 0, "text": "P to 7, hash", "kind": "hash"},
+          {"op": "badge", "pos": 2, "text": "P to 7, hash", "kind": "hash"},
+          {"op": "badge", "pos": 4, "text": "P to 7, hash", "kind": "hash"}
         ]
       },
       {
@@ -260,7 +260,7 @@
       },
       {
         "title": "Way 2: a tower redeems the voucher",
-        "caption": "The operator settled B's payment but did not move the value. Before T, B's tower sees that LB has not reached 7. It redeems the voucher with the preimage B gave it, which raises LB to 7 and lowers PB by 3. The tower holds no key of B's and cannot send the value anywhere but into B's own leaf. It pays the fee.",
+        "caption": "The operator settled B's payment but did not move the value. Before T, B's tower sees that PB still holds 10. It redeems the voucher with the preimage B gave it, which lowers PB to 7 and raises LB by 3. The tower holds no key of B's and cannot send the value anywhere but into B's own leaf. It pays the fee.",
         "ops": [
           {"op": "path", "pos": 2},
           {"op": "leaf", "pos": 2, "leaf": {"label": "PB", "amount": 7, "note": "pending"}},
@@ -294,9 +294,9 @@
     recipient that wants payments in flight across a deadline holds two pairs
     with staggered deadlines.</li>
     <li><strong>The voucher.</strong> For each payment the operator signs a
-    merge voucher (<code>CLAIM^hm</code>) against <code>P</code>: raise the
-    sibling to an absolute level, under the payment hash. It names a level, not
-    an amount, so an older voucher redeemed after a newer one moves nothing, and
+    merge voucher (<code>CLAIM^hm</code>) against <code>P</code>: lower
+    <code>P</code> to a stated level and give the difference to its sibling,
+    under the payment hash. It names a level, not an amount, so an older voucher redeemed after a newer one moves nothing, and
     one voucher covers every payment of the window. The recipient releases one
     preimage at a time per pair.</li>
     <li><strong>The reveal.</strong> The recipient releases the preimage only
@@ -337,7 +337,7 @@
   in a batch of 4, 16 or 64 positions, a pair costs about 966, 624 or 547 vB
   per window under CCV with the hypothetical Merkle-sum opcode, the figures of
   <code>design/pending-receive.md</code>; settled one pair at a time, with a
-  merge claim and a reclaim, it costs about 1,105 vB.</p>
+  merge claim and a reclaim, it costs about 1,103 vB.</p>
 
   <div class="callout">
     <p>Rewriting a leaf on-chain with <code>UPDATE</code> also moves value, at

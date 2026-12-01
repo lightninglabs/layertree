@@ -75,7 +75,7 @@ key and carries the merge voucher $\tr{CLAIM}^{hm}$ (the merge forms of
 $\Phi_{\tr{CLAIM}}$) and the reclaim form of $\Phi_{\tr{REWRITE}}$ (FULL,
 MID and CCV) closes the gap. Each recipient holds a pending leaf $P$ and,
 beside it, a landing leaf $L$ of its own. For each payment the operator
-signs a hash-locked voucher that raises $L$ and lowers $P$, which only the
+signs a hash-locked voucher that lowers $P$ to a stated level and gives the difference to $L$, which only the
 recipient's preimage releases (Algorithm~\ref{alg:receive}); once per
 window the operator moves the settled total into $L$ and then takes back
 what was never claimed (Algorithm~\ref{alg:settle}). The voucher can only

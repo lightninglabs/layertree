@@ -54,9 +54,9 @@ occupied level and still has to be published.
 | FULL tier, `D = 8` and `D = 20` | 762 and 1,149 |
 | FULL tier, sparse profile `D = 32`, six leaves | 1,637 |
 | FULL tier, sparse profile `D = 32`, 65,536 members (measured, 16 occupied siblings) | 1,781 |
-| MID tier | 1,355 |
-| MIN tier | 1,473 |
-| CCV tier, tapleaf `0xC2` (PR #6) | 908 |
+| MID tier | 1,356 |
+| MIN tier | 1,480 |
+| CCV tier, tapleaf `0xC2` (PR #6) | 909 |
 | CCV plus native Merkle-sum opcode (PR #7, hypothetical) | 388 on a six-leaf tree, about 520 in a full dense depth-16 tree (541 in the key-addressed depth-64 model of the scaling page) |
 | Transaction-tree exit at `D = 16` (Ark or CTV model) | 2,511 |
 

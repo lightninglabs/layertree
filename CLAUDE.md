@@ -23,6 +23,8 @@ opcodes it relies on are proposals, not consensus.
 | Channel leaves (Appendix C) in executable form | `tools/layertree_chan.py`, `script/chan.go`, `msg/chan.go` | `python3 tools/test_chan.py`; the Go mirror is checked against the `chan` section of `spec/golden.json` |
 | Golden vectors linking Python and Go | `spec/test-vectors.json`, `spec/golden.json` | `python3 tools/gen_golden.py && git diff --exit-code spec/golden.json spec/test-vectors.json` |
 | Formal model (Lean 4, core only) | `formal/` | `cd formal && lake build` (prints the axiom audit) |
+| TLA+ and P models | `formal/tla/`, `formal/p/` | `python3 formal/tla/check.py`, `python3 formal/p/check.py` |
+| Who enforces what the Lean model assumes | `formal/obligations.json`, the gap sections of `formal/README.md` | `python3 formal/check_obligations.py` |
 | Design history and findings | `design/review.md` (F1..F18), `design/p-model.md`, `notes.md` | none |
 | Paper (LNCS) | `paper/main.tex`, `paper/appendix-*.tex`, `paper/refs.bib`, built `paper/main.pdf`, generated `paper/version.tex` | `cd paper && make` (regenerates `version.tex` from git, then `latexmk`; TeX Live with `cryptocode`, `pgfplots`, `cm-super`; `llncs.cls` and `splncs04.bst` are bundled) |
 
@@ -125,6 +127,26 @@ them. The paper's Figure 3 coordinates are literal numbers, not generated.
 
 **Changing Appendix C**: keep the "rules that bind the tree layer" list in
 spec 9.8 in sync, and check C.10 (which items the base spec has adopted).
+
+**Updating the changelog**: every major update adds to `CHANGELOG.md` in
+the same pull request. That means any version bump of the spec or
+Appendix C, security fix, change to a script or message format, breaking
+Go API change, or new suite, model or tier.
+
+1. Put the entry under its spec version, newest first, with the Appendix C
+   version beside it. Add to the newest section while that version is
+   unreleased (not yet on `main`). After that, the next version starts a
+   new section. Don't rewrite a released section except to correct an
+   error.
+2. Use the headings of the newest section that apply: *Incompatible
+   changes*, *Security fixes*, *Specification*, *Verification* and *Known
+   limits*. Add one only if none of them fits.
+3. Say what changed, who it affects, and what they have to do, and link
+   the issue. For a security fix, say what the bug allowed. Say where a
+   rule is not enforced by code, and don't claim more than the checks show.
+4. Publish a vulnerability's entry only together with its fix.
+5. The changelog says what changed. The reasons stay in `design/status.md`
+   (the decision log) and `design/review.md` (findings).
 
 ## Gotchas that cost time before
 
@@ -249,12 +271,15 @@ spec 9.8 in sync, and check C.10 (which items the base spec has adopted).
 
 ```
 python3 tools/layertree_ref.py     # regenerate spec/test-vectors.json
-python3 tools/test_scripts.py      # FULL tier, both profiles (1,610 checks)
-python3 tools/test_mid.py          # MID tier (1,391 checks)
-python3 tools/test_min.py          # MIN tier (57 checks)
-python3 tools/test_ccv.py          # CCV tier, both profiles and numerics (4,295 checks)
-python3 tools/test_chan.py         # Appendix C channel leaves, both tapleaf versions (220 checks)
-python3 tools/test_msu.py          # hypothetical OP_MERKLESUMUPDATE, measurement only (222 checks)
+python3 tools/test_scripts.py      # FULL tier, both profiles (1,680 checks)
+python3 tools/test_mid.py          # MID tier (1,459 checks)
+python3 tools/test_min.py          # MIN tier (70 checks)
+python3 tools/test_ccv.py          # CCV tier, both profiles and numerics (4,459 checks)
+python3 tools/test_chan.py         # Appendix C channel leaves, both tapleaf versions (235 checks)
+python3 tools/test_msu.py          # hypothetical OP_MERKLESUMUPDATE, measurement only (244 checks)
+python3 tools/test_options.py      # no option set can skip exit-key consent (516 checks)
+python3 tools/test_guards.py       # each guard removed: the attack must work, then fail as compiled (1,113 checks)
+python3 tools/test_conformance.py  # references for pos_ok, reclaim branches, numbers, opcodes and hash types (675 checks)
 python3 tools/gen_listings.py      # spec/scripts/ (flat listings, size table)
 python3 tools/gen_structured.py    # spec/scripts/structured/ (macro-collapsed listings)
 python3 tools/gen_golden.py        # spec/golden.json
@@ -262,6 +287,9 @@ python3 tools/fee_analysis.py      # spec/fee-analysis.md tables
 GOTOOLCHAIN=local go build ./... && GOTOOLCHAIN=local go test ./... && gofmt -l .
 LAYERTREE_TXN_DUMP=/tmp/txn-dump.json GOTOOLCHAIN=local go test ./txn -run TestTransitionsEndToEnd && python3 tools/replay_txn_dump.py /tmp/txn-dump.json   # every Go-built witness through the simulator (427 cases, 4 of them negatives the script must reject)
 cd formal && lake build
+python3 formal/check_obligations.py   # obligations.json against formal/README.md and the evidence it names
+JAVA=java TLA2TOOLS=~/tools/tla2tools.jar python3 formal/tla/check.py   # 36 TLC configurations (TLC 1.7.4, Java 11 or later)
+python3 formal/p/check.py             # 22 P cases (P 3.0.4, .NET 8)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the Python suites with a golden-vector

@@ -7,6 +7,16 @@ would be modelled, what would be asserted, and, as honestly as possible, what
 the model would not catch. Bare section numbers refer to `spec/layertree.md`;
 `C.` numbers refer to `spec/channel-leaves.md`.
 
+**What is built.** `formal/p/` has six small models, each about one
+question: `Time.p`, `Signing.p`, `Tower.p`, `Pin.p`, `Sighash.p` and
+`Anchor.p`. They do not share state, and they do not have the covenant
+oracle, channel lifecycle or liveness monitors proposed below.
+`formal/p/check.py` runs 20,000 schedules of each safe case. Each case
+with a rule removed must break its own assertion. This samples schedules.
+It is not exhaustive. Identity reuse and merge vouchers are modelled in
+TLA+ instead (`formal/tla/`), because TLC explores their small state
+spaces completely. The rest of this note is the larger proposal.
+
 ## 1. Why P here and not for the covenant
 
 The covenant's claims are theorems about a hash tree: `fold` over a sibling

@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 
+	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	"github.com/btcsuite/btcd/wire"
 	"github.com/lightningnetwork/lnd/tlv"
 	"github.com/roasbeef/layertree/script"
+	"github.com/roasbeef/layertree/tree"
 )
 
 // Channel-leaf messages (spec/channel-leaves.md, Appendix C): the channel
@@ -77,19 +81,32 @@ const (
 // htlcLen is the size of one encoded Htlc inside a StateProposal.
 const htlcLen = 8 + 1 + 8 + 32 + 4
 
-// Settlement policy constants (C.3.4, C.7).
+// Settlement and state policy constants (C.3.4, C.3.5, C.7).
 const (
 	// DustP2TR is the dust threshold of a P2TR output under Bitcoin
 	// Core's default dust relay fee, and the RECOMMENDED DUST_CHAN.
 	DustP2TR = 330
 
+	// MaxDustChan caps the per-channel settlement dust floor so a high
+	// DustChan cannot route large balances into the keyless P2A anchor.
+	MaxDustChan = 10_000
+
+	// MaxTrimmedOutputs bounds the total trimmed value settle_n's keyless
+	// P2A anchor may carry to MaxTrimmedOutputs * (DustChan - 1).
+	MaxTrimmedOutputs = 16
+
+	// MaxChanState bounds channel state numbers so ChanStateBase + n + 1
+	// fits in a 4-byte 0xC0 CScriptNum (keeping REBIND_n at 81 bytes) and
+	// ChanStateBase + n stays well below mainnet MTP (C.3.5, C.7).
+	MaxChanState uint32 = 1 << 30
+
 	// SettleCollationBase and SettleCollationPerOutput give the size of
-	// a settlement's SEL_CHAN_SET collation (C.2.1 [C-A1]): 70 bytes for
-	// the fixed fields, the spent P2TR output and the P2A anchor, plus 43
-	// bytes (le64 amount, a one-byte length and a 34-byte P2TR script)
-	// for each balance or HTLC output the settlement carries. C.7's
-	// 156 + 43h is this sum with both balance outputs present; a zero
-	// balance is an omitted output (C.3.4) and adds nothing.
+	// a settlement's SEL_CHAN_SET collation (C.2.1 [C-A1]) when the
+	// output-count CompactSize varint is 1 byte (< 253 total outputs):
+	// 70 bytes for the fixed fields, the spent P2TR output and the P2A
+	// anchor, plus 43 bytes (le64 amount, a one-byte length and a
+	// 34-byte P2TR script) for each balance or HTLC output the settlement
+	// carries.
 	SettleCollationBase      = 70
 	SettleCollationPerOutput = 43
 
@@ -232,8 +249,17 @@ func (c *ChanOpen) ChanID() [32]byte {
 	return c.Params().ChanID()
 }
 
-// Validate checks the opening balances and the C.3.5 and C.6.4 ranges.
-func (c *ChanOpen) Validate() error {
+// validateParams checks the channel parameters shared by opening (epoch 0)
+// and every spliced epoch (C.1.1, C.3.4, C.3.5, C.6.4).
+func (c *ChanOpen) validateParams() error {
+	if c.DustChan < DustP2TR || c.DustChan > MaxDustChan {
+		return fmt.Errorf("msg: dust_chan %d out of range [%d, %d] "+
+			"(C.3.4)", c.DustChan, DustP2TR, MaxDustChan)
+	}
+	if c.Capacity <= c.DustChan || c.Capacity >= tree.MaxAmount {
+		return fmt.Errorf("msg: capacity %d out of range (%d, %d)",
+			c.Capacity, c.DustChan, tree.MaxAmount)
+	}
 	if c.BalanceU > c.Capacity ||
 		c.BalanceV != c.Capacity-c.BalanceU {
 
@@ -245,11 +271,26 @@ func (c *ChanOpen) Validate() error {
 	if c.EvictAfter >= script.ChanStateBase {
 		return errors.New("msg: evict_after must be a height")
 	}
-	if c.DustChan < DustP2TR {
-		return fmt.Errorf("msg: dust_chan %d is below the P2TR dust "+
-			"threshold %d (C.3.4)", c.DustChan, DustP2TR)
+	if _, err := schnorr.ParsePubKey(c.OwnerKey[:]); err != nil {
+		return fmt.Errorf("msg: invalid owner_key: %w", err)
+	}
+	if _, err := schnorr.ParsePubKey(c.PChan[:]); err != nil {
+		return fmt.Errorf("msg: invalid P_chan: %w", err)
+	}
+	if c.OwnerKey == c.PChan {
+		return errors.New("msg: owner_key must differ from P_chan " +
+			"(C.1.1 rule 3)")
 	}
 	return nil
+}
+
+// Validate checks the opening epoch (Epoch == 0, C.5.1), balances, keys and
+// the C.3.4, C.3.5 and C.6.4 ranges.
+func (c *ChanOpen) Validate() error {
+	if c.Epoch != 0 {
+		return errors.New("msg: opening epoch must be 0 (C.5.1)")
+	}
+	return c.validateParams()
 }
 
 func (c *ChanOpen) records() []tlv.Record {
@@ -273,7 +314,13 @@ func (c *ChanOpen) Encode(w io.Writer) error { return encodeStream(w, c.records(
 
 // Decode deserializes a message produced by Encode.
 func (c *ChanOpen) Decode(r io.Reader) error {
-	return decodeChan(r, maxChanFixedLen, "ChanOpen", c.records())
+	*c = ChanOpen{}
+	var tmp ChanOpen
+	if err := decodeChan(r, maxChanFixedLen, "ChanOpen", tmp.records()); err != nil {
+		return err
+	}
+	*c = tmp
+	return nil
 }
 
 // Offerer says which party offered an HTLC.
@@ -313,6 +360,7 @@ func decodeHtlcs(b []byte) ([]Htlc, error) {
 		return nil, fmt.Errorf("msg: HTLC list length %d is not a "+
 			"multiple of %d", len(b), htlcLen)
 	}
+	seen := make(map[uint64]bool, len(b)/htlcLen)
 	var hs []Htlc
 	for ; len(b) > 0; b = b[htlcLen:] {
 		h := Htlc{
@@ -324,6 +372,15 @@ func decodeHtlcs(b []byte) ([]Htlc, error) {
 		if h.Offerer > OfferedByCounterparty {
 			return nil, errors.New("msg: invalid HTLC offerer")
 		}
+		if h.CltvExpiry >= script.ChanStateBase {
+			return nil, fmt.Errorf("msg: HTLC %d cltv_expiry %d "+
+				"must be a block height (C.3.5)", h.ID,
+				h.CltvExpiry)
+		}
+		if seen[h.ID] {
+			return nil, fmt.Errorf("msg: duplicate HTLC ID %d", h.ID)
+		}
+		seen[h.ID] = true
 		copy(h.PaymentHash[:], b[17:49])
 		hs = append(hs, h)
 	}
@@ -366,8 +423,10 @@ func (s *StateProposal) Anchor(capacity uint64) (uint64, error) {
 }
 
 // SettleCollationLen is the size of the settlement collation the state's
-// outputs produce (C.7): one output per nonzero balance and per HTLC. A
-// zero balance is an omitted output (C.3.4), so it is not counted.
+// outputs produce (C.7): one output per nonzero balance and per HTLC, plus
+// the P2A anchor. A zero balance is an omitted output (C.3.4), so it is not
+// counted, while the CompactSize varint of total outputs (outputs + 1) grows
+// from 1 byte to 3 bytes at 253 total outputs (252+ HTLCs).
 func (s *StateProposal) SettleCollationLen() int {
 	outputs := len(s.Htlcs)
 	for _, b := range []uint64{s.BalanceU, s.BalanceV} {
@@ -375,20 +434,52 @@ func (s *StateProposal) SettleCollationLen() int {
 			outputs++
 		}
 	}
-	return SettleCollationBase + SettleCollationPerOutput*outputs
+	totalOutputs := uint64(outputs + 1)
+	return SettleCollationBase - 1 + wire.VarIntSerializeSize(totalOutputs) +
+		SettleCollationPerOutput*outputs
+}
+
+func checkStateRange(stateNum uint32) error {
+	if stateNum == 0 || stateNum > MaxChanState ||
+		stateNum > script.ChanMaxState {
+
+		return errors.New("msg: state number out of range")
+	}
+	return nil
 }
 
 // Validate checks the proposal against the channel's parameters and the
-// tapleaf version of its scripts: the state number fits the lock-time
-// range (C.3.5), the outputs do not exceed the capacity (C.3.4), no
-// balance or HTLC output is below the dust floor (C.3.4), and under 0xC0
-// the settlement collation fits SETTLE_n's 520-byte element limit (C.7).
+// tapleaf version of its scripts: chan_id matches open, the state number
+// fits [1, MaxChanState] (C.3.5), the outputs do not exceed the capacity
+// and leave a bounded trimmed anchor below the capacity (C.3.4), no balance
+// or HTLC output is below the dust floor (C.3.4), every HTLC ID is unique
+// and its cltv_expiry is a block height below 500,000,000 (C.3.5), and under
+// 0xC0 the settlement collation fits SETTLE_n's 520-byte element limit (C.7).
 func (s *StateProposal) Validate(open *ChanOpen, mode script.Mode) error {
-	if s.StateNum == 0 || s.StateNum > script.ChanMaxState {
-		return errors.New("msg: state number out of range")
+	if open == nil {
+		return errors.New("msg: nil channel parameters")
 	}
-	if _, err := s.Anchor(open.Capacity); err != nil {
+	if err := open.validateParams(); err != nil {
 		return err
+	}
+	if s.ChanID != open.ChanID() {
+		return errors.New("msg: state proposal for another channel")
+	}
+	if err := checkStateRange(s.StateNum); err != nil {
+		return err
+	}
+	anchor, err := s.Anchor(open.Capacity)
+	if err != nil {
+		return err
+	}
+	if anchor >= open.Capacity {
+		return errors.New("msg: settlement has no non-anchor outputs " +
+			"(C.3.4)")
+	}
+	maxAnchor := MaxTrimmedOutputs * (open.DustChan - 1)
+	if anchor > maxAnchor {
+		return fmt.Errorf("msg: settlement anchor %d exceeds trimmed "+
+			"dust bound %d (C.3.4)", anchor, maxAnchor)
 	}
 	for _, b := range []uint64{s.BalanceU, s.BalanceV} {
 		if b != 0 && b < open.DustChan {
@@ -396,7 +487,19 @@ func (s *StateProposal) Validate(open *ChanOpen, mode script.Mode) error {
 				"dust_chan %d (C.3.4)", b, open.DustChan)
 		}
 	}
+	seenIDs := make(map[uint64]bool, len(s.Htlcs))
 	for _, h := range s.Htlcs {
+		if h.Offerer > OfferedByCounterparty {
+			return errors.New("msg: invalid HTLC offerer")
+		}
+		if seenIDs[h.ID] {
+			return fmt.Errorf("msg: duplicate HTLC ID %d", h.ID)
+		}
+		seenIDs[h.ID] = true
+		if h.CltvExpiry >= script.ChanStateBase {
+			return fmt.Errorf("msg: HTLC %d cltv_expiry %d must "+
+				"be a block height (C.3.5)", h.ID, h.CltvExpiry)
+		}
 		if h.Amount < open.DustChan {
 			return fmt.Errorf("msg: HTLC output %d is below dust_chan "+
 				"%d (C.3.4)", h.Amount, open.DustChan)
@@ -408,6 +511,27 @@ func (s *StateProposal) Validate(open *ChanOpen, mode script.Mode) error {
 		return fmt.Errorf("msg: settlement collation of %d bytes "+
 			"exceeds %d under tapleaf 0xC0 (C.7)", n,
 			MaxSettleCollationC0)
+	}
+	return nil
+}
+
+// ValidateNext checks everything Validate checks, plus sequential state
+// progression (StateNum == prevState + 1, C.3.6) and BIP-113 lock-time
+// finality against currentMTP (ChanStateBase + StateNum < currentMTP, C.3.5).
+func (s *StateProposal) ValidateNext(open *ChanOpen, mode script.Mode,
+	prevState, currentMTP uint32) error {
+
+	if err := s.Validate(open, mode); err != nil {
+		return err
+	}
+	if prevState >= MaxChanState || s.StateNum != prevState+1 {
+		return fmt.Errorf("msg: state %d does not advance %d by one "+
+			"(C.3.6)", s.StateNum, prevState)
+	}
+	lockTime := uint64(script.ChanStateBase) + uint64(s.StateNum)
+	if lockTime >= uint64(currentMTP) {
+		return fmt.Errorf("msg: state locktime %d is not final at "+
+			"MTP %d (C.3.5)", lockTime, currentMTP)
 	}
 	return nil
 }
@@ -438,16 +562,27 @@ func (s *StateProposal) Encode(w io.Writer) error {
 
 // Decode deserializes a message produced by Encode.
 func (s *StateProposal) Decode(r io.Reader) error {
-	var htlcs []byte
+	*s = StateProposal{}
+	var (
+		tmp   StateProposal
+		htlcs []byte
+	)
 	err := decodeChan(
 		r, maxChanFixedLen+maxStateHtlcsLen, "StateProposal",
-		s.records(&htlcs),
+		tmp.records(&htlcs),
 	)
 	if err != nil {
 		return err
 	}
-	s.Htlcs, err = decodeHtlcs(htlcs)
-	return err
+	if err := checkStateRange(tmp.StateNum); err != nil {
+		return err
+	}
+	tmp.Htlcs, err = decodeHtlcs(htlcs)
+	if err != nil {
+		return err
+	}
+	*s = tmp
+	return nil
 }
 
 // SigRole is the transaction a partial signature is for.
@@ -491,46 +626,120 @@ func (s *StateSig) Encode(w io.Writer) error {
 	return encodeStream(w, s.records(&role, &psig, &nonce))
 }
 
+func validatePubNonce(nonce []byte) error {
+	if len(nonce) != PubNonceLen {
+		return fmt.Errorf("msg: public nonce is %d bytes, want %d",
+			len(nonce), PubNonceLen)
+	}
+	for _, half := range [][]byte{nonce[:33], nonce[33:66]} {
+		if half[0] != 0x02 && half[0] != 0x03 {
+			return errors.New("msg: public nonce point is not " +
+				"33-byte compressed")
+		}
+		if _, err := btcec.ParsePubKey(half); err != nil {
+			return fmt.Errorf("msg: invalid public nonce point: %w",
+				err)
+		}
+	}
+	return nil
+}
+
+func validatePartialSig(psig [PartialSigLen]byte) error {
+	var sc btcec.ModNScalar
+	if overflow := sc.SetByteSlice(psig[:]); overflow {
+		return errors.New("msg: partial signature scalar >= curve order N")
+	}
+	return nil
+}
+
 // Decode deserializes a message produced by Encode.
 func (s *StateSig) Decode(r io.Reader) error {
+	*s = StateSig{}
 	var (
+		tmp   StateSig
 		role  uint8
 		psig  [32]byte
 		nonce []byte
 	)
 	err := decodeChan(
-		r, maxChanFixedLen, "StateSig", s.records(&role, &psig, &nonce),
+		r, maxChanFixedLen, "StateSig", tmp.records(&role, &psig, &nonce),
 	)
 	if err != nil {
+		return err
+	}
+	if err := checkStateRange(tmp.StateNum); err != nil {
 		return err
 	}
 	if role > uint8(RoleUpdate) {
 		return errors.New("msg: invalid signature role")
 	}
-	if len(nonce) != PubNonceLen {
-		return fmt.Errorf("msg: public nonce is %d bytes, want %d",
-			len(nonce), PubNonceLen)
+	if err := validatePartialSig(psig); err != nil {
+		return err
 	}
-	s.Role, s.PartialSig = SigRole(role), psig
-	copy(s.NextNonce[:], nonce)
+	if err := validatePubNonce(nonce); err != nil {
+		return err
+	}
+	tmp.Role, tmp.PartialSig = SigRole(role), psig
+	copy(tmp.NextNonce[:], nonce)
+	*s = tmp
 	return nil
 }
 
 // SigningRound enforces the order of C.3.6 for one party advancing to
 // state n: settle_n partial signatures are exchanged first, and the party
 // does not release its update_n partial signature until it holds the
-// counterparty's settle_n partial signature.
+// counterparty's settle_n partial signature. Each role may be sent and
+// received at most once per round so a pre-shared MuSig2 NextNonce is never
+// reused across two partial signatures.
 type SigningRound struct {
 	ChanID   [32]byte
 	StateNum uint32
 
+	// Journal records the session each local nonce signs. sent does not
+	// outlive the round, so a restart or a second round for the same
+	// state would forget it; the journal is what prevents nonce reuse.
+	Journal NonceJournal
+
 	sent, recv [2]bool
+}
+
+// NewSigningRound starts a C.3.6 signing round advancing sequentially from
+// prevState to stateNum, checking [1, MaxChanState] and BIP-113 lock-time
+// finality against currentMTP (ChanStateBase + stateNum < currentMTP). It
+// requires a nonce journal.
+func NewSigningRound(chanID [32]byte, prevState, stateNum,
+	currentMTP uint32, journal NonceJournal) (*SigningRound, error) {
+
+	if journal == nil {
+		return nil, errNoJournal
+	}
+	if err := checkStateRange(stateNum); err != nil {
+		return nil, err
+	}
+	if prevState >= MaxChanState || stateNum != prevState+1 {
+		return nil, fmt.Errorf("msg: signing round state %d does not "+
+			"advance %d by one (C.3.6)", stateNum, prevState)
+	}
+	lockTime := uint64(script.ChanStateBase) + uint64(stateNum)
+	if lockTime >= uint64(currentMTP) {
+		return nil, fmt.Errorf("msg: state locktime %d is not final "+
+			"at MTP %d (C.3.5)", lockTime, currentMTP)
+	}
+	return &SigningRound{
+		ChanID: chanID, StateNum: stateNum, Journal: journal,
+	}, nil
 }
 
 // ErrSigningOrder is returned for a step C.3.6 forbids.
 var ErrSigningOrder = errors.New("msg: C.3.6 signing order violated")
 
+var errNoJournal = errors.New("msg: a signing round needs a nonce journal " +
+	"(C.3.6)")
+
 func (s *SigningRound) match(sig *StateSig) error {
+	if err := checkStateRange(s.StateNum); err != nil {
+		return err
+	}
 	if sig.ChanID != s.ChanID || sig.StateNum != s.StateNum {
 		return errors.New("msg: signature for another channel or state")
 	}
@@ -540,25 +749,42 @@ func (s *SigningRound) match(sig *StateSig) error {
 	return nil
 }
 
-// Send records that the party is about to send sig. Sending the update
+// Send records that the party is about to send sig, made with use. The
+// party must not release sig unless Send returns nil: by then the journal
+// durably binds use.Nonce to use.Session, and it refuses a nonce that signed
+// any other session, in this round or an earlier one. Sending the update
 // partial signature before holding the counterparty's settle partial
-// signature is refused.
-func (s *SigningRound) Send(sig *StateSig) error {
+// signature, or sending two partial signatures for the same role in one
+// round (MuSig2 nonce reuse), is refused.
+func (s *SigningRound) Send(sig *StateSig, use NonceUse) error {
 	if err := s.match(sig); err != nil {
 		return err
 	}
+	if s.sent[sig.Role] {
+		return ErrSigningOrder
+	}
 	if sig.Role == RoleUpdate && !s.recv[RoleSettle] {
 		return ErrSigningOrder
+	}
+	if s.Journal == nil {
+		return errNoJournal
+	}
+	if err := s.Journal.Bind(use); err != nil {
+		return err
 	}
 	s.sent[sig.Role] = true
 	return nil
 }
 
 // Receive records the counterparty's sig. An update partial signature
-// before both settle partial signatures have been exchanged is refused.
+// before both settle partial signatures have been exchanged, or a duplicate
+// partial signature for the same role, is refused.
 func (s *SigningRound) Receive(sig *StateSig) error {
 	if err := s.match(sig); err != nil {
 		return err
+	}
+	if s.recv[sig.Role] {
+		return ErrSigningOrder
 	}
 	if sig.Role == RoleUpdate && !(s.sent[RoleSettle] && s.recv[RoleSettle]) {
 		return ErrSigningOrder
@@ -599,23 +825,42 @@ func (h *HtlcAdd) Encode(w io.Writer) error {
 
 // Decode deserializes a message produced by Encode.
 func (h *HtlcAdd) Decode(r io.Reader) error {
-	var o uint8
-	err := decodeChan(r, maxChanFixedLen, "HtlcAdd", h.records(&o))
+	*h = HtlcAdd{}
+	var (
+		tmp HtlcAdd
+		o   uint8
+	)
+	err := decodeChan(r, maxChanFixedLen, "HtlcAdd", tmp.records(&o))
 	if err != nil {
 		return err
 	}
 	if o > uint8(OfferedByCounterparty) {
 		return errors.New("msg: invalid HTLC offerer")
 	}
-	h.Htlc.Offerer = Offerer(o)
+	if tmp.Htlc.CltvExpiry >= script.ChanStateBase {
+		return fmt.Errorf("msg: cltv_expiry %d must be a block height "+
+			"below %d (C.3.5)", tmp.Htlc.CltvExpiry,
+			script.ChanStateBase)
+	}
+	tmp.Htlc.Offerer = Offerer(o)
+	*h = tmp
 	return nil
 }
 
-// CheckDeadline enforces C.4.4 and C.6.4: the HTLC's cltv_expiry leaves
-// at least budget blocks above the current height, and above the leaf's
-// evict_after when that is later, since the counterparty's force-close
-// clock cannot start before the lease has passed.
+// CheckDeadline enforces C.3.5, C.4.4 and C.6.4: cltv_expiry, height and
+// evict_after must all be in the block-height domain (< 500,000,000), and
+// cltv_expiry leaves at least budget blocks above the current height and
+// above the leaf's evict_after when that is later.
 func (h *HtlcAdd) CheckDeadline(height, evictAfter, budget uint32) error {
+	if h.Htlc.CltvExpiry >= script.ChanStateBase {
+		return fmt.Errorf("msg: cltv_expiry %d must be a block height "+
+			"below %d (C.3.5)", h.Htlc.CltvExpiry,
+			script.ChanStateBase)
+	}
+	if height >= script.ChanStateBase || evictAfter >= script.ChanStateBase {
+		return errors.New("msg: height and evict_after must be block " +
+			"heights (C.3.5)")
+	}
 	start := max(height, evictAfter)
 	if uint64(h.Htlc.CltvExpiry) < uint64(start)+uint64(budget) {
 		return fmt.Errorf("msg: cltv_expiry %d leaves less than %d "+
@@ -645,7 +890,13 @@ func (h *HtlcFulfill) Encode(w io.Writer) error { return encodeStream(w, h.recor
 
 // Decode deserializes a message produced by Encode.
 func (h *HtlcFulfill) Decode(r io.Reader) error {
-	return decodeChan(r, maxChanFixedLen, "HtlcFulfill", h.records())
+	*h = HtlcFulfill{}
+	var tmp HtlcFulfill
+	if err := decodeChan(r, maxChanFixedLen, "HtlcFulfill", tmp.records()); err != nil {
+		return err
+	}
+	*h = tmp
+	return nil
 }
 
 // Verify reports whether the preimage opens paymentHash: the same 32-byte
@@ -677,10 +928,20 @@ func (h *HtlcFail) Encode(w io.Writer) error { return encodeStream(w, h.records(
 // Decode deserializes a message produced by Encode. The reason is
 // optional.
 func (h *HtlcFail) Decode(r io.Reader) error {
-	return decodeChan(
+	*h = HtlcFail{}
+	var tmp HtlcFail
+	err := decodeChan(
 		r, maxChanFixedLen+maxHtlcFailReasonLen, "HtlcFail",
-		h.records(), TypeHtlcFailReason,
+		tmp.records(), TypeHtlcFailReason,
 	)
+	if err != nil {
+		return err
+	}
+	if len(tmp.Reason) == 0 {
+		tmp.Reason = nil
+	}
+	*h = tmp
+	return nil
 }
 
 // RebindAnnounce tells the counterparty, or a watchtower, that the
@@ -727,12 +988,17 @@ func (a *RebindAnnounce) Encode(w io.Writer) error {
 }
 
 // Decode deserializes a message produced by Encode. The bound transaction
-// is optional; the state number must be in 1..ChanMaxState (C.3.5) so
-// that ChanStateBase + StateNum cannot wrap.
+// is optional; the state number must be in 1..MaxChanState (C.3.5), and a
+// non-empty BoundTx must parse with zero trailing bytes as a witnessed
+// TRUC (version 3) update_n spending Outpoint alone.
 func (a *RebindAnnounce) Decode(r io.Reader) error {
-	var op []byte
+	*a = RebindAnnounce{}
+	var (
+		tmp RebindAnnounce
+		op  []byte
+	)
 	err := decodeChan(
-		r, maxChanFixedLen+maxTxLen, "RebindAnnounce", a.records(&op),
+		r, maxChanFixedLen+maxTxLen, "RebindAnnounce", tmp.records(&op),
 		TypeRebindBoundTx,
 	)
 	if err != nil {
@@ -742,25 +1008,53 @@ func (a *RebindAnnounce) Decode(r io.Reader) error {
 		return fmt.Errorf("msg: outpoint is %d bytes, want %d", len(op),
 			outpointLen)
 	}
-	if a.StateNum == 0 || a.StateNum > script.ChanMaxState {
-		return errors.New("msg: state number out of range")
+	if err := checkStateRange(tmp.StateNum); err != nil {
+		return err
 	}
-	copy(a.Outpoint.Hash[:], op[:32])
-	a.Outpoint.Index = binary.LittleEndian.Uint32(op[32:])
-	if len(a.BoundTx) == 0 {
-		a.BoundTx = nil
+	copy(tmp.Outpoint.Hash[:], op[:32])
+	tmp.Outpoint.Index = binary.LittleEndian.Uint32(op[32:])
+	if len(tmp.BoundTx) == 0 {
+		tmp.BoundTx = nil
+		*a = tmp
 		return nil
 	}
+	br := bytes.NewReader(tmp.BoundTx)
 	var tx wire.MsgTx
-	if err := tx.Deserialize(bytes.NewReader(a.BoundTx)); err != nil {
+	if err := tx.Deserialize(br); err != nil {
 		return fmt.Errorf("msg: bound transaction: %w", err)
 	}
-	if len(tx.TxIn) != 1 || tx.TxIn[0].PreviousOutPoint != a.Outpoint {
+	if br.Len() != 0 {
+		return fmt.Errorf("msg: bound transaction has %d trailing bytes",
+			br.Len())
+	}
+	if tx.Version != script.ChanTxVersion {
+		return fmt.Errorf("msg: bound transaction version %d != %d "+
+			"(C.3.3)", tx.Version, script.ChanTxVersion)
+	}
+	if len(tx.TxIn) != 1 || tx.TxIn[0].PreviousOutPoint != tmp.Outpoint {
 		return errors.New("msg: bound transaction does not spend the " +
 			"announced outpoint alone")
 	}
-	if tx.LockTime != script.ChanStateBase+a.StateNum {
+	if !tx.HasWitness() || len(tx.TxIn[0].Witness) == 0 {
+		return errors.New("msg: bound transaction has no witness")
+	}
+	if tx.LockTime != script.ChanStateBase+tmp.StateNum {
 		return errors.New("msg: bound transaction is not update_n")
+	}
+	*a = tmp
+	return nil
+}
+
+// CheckFinality verifies that update_n's timestamp lock-time S + StateNum is
+// BIP-113 final against currentMTP (C.3.5).
+func (a *RebindAnnounce) CheckFinality(currentMTP uint32) error {
+	if err := checkStateRange(a.StateNum); err != nil {
+		return err
+	}
+	lockTime := uint64(script.ChanStateBase) + uint64(a.StateNum)
+	if lockTime >= uint64(currentMTP) {
+		return fmt.Errorf("msg: update_%d locktime %d is not final "+
+			"at MTP %d (C.3.5)", a.StateNum, lockTime, currentMTP)
 	}
 	return nil
 }
@@ -797,14 +1091,30 @@ func (s *SpliceProposal) Encode(w io.Writer) error { return encodeStream(w, s.re
 
 // Decode deserializes a message produced by Encode.
 func (s *SpliceProposal) Decode(r io.Reader) error {
-	return decodeChan(r, maxChanFixedLen, "SpliceProposal", s.records())
+	*s = SpliceProposal{}
+	var tmp SpliceProposal
+	if err := decodeChan(r, maxChanFixedLen, "SpliceProposal", tmp.records()); err != nil {
+		return err
+	}
+	*s = tmp
+	return nil
 }
 
 // Apply checks the proposal against the current channel and returns the
 // parameters of the new epoch (C.5.2 rules 1 and 3).
 func (s *SpliceProposal) Apply(cur *ChanOpen) (*ChanOpen, error) {
+	if cur == nil {
+		return nil, errors.New("msg: nil current channel")
+	}
+	if err := cur.validateParams(); err != nil {
+		return nil, err
+	}
 	if s.ChanID != cur.ChanID() {
 		return nil, errors.New("msg: splice for another channel")
+	}
+	if cur.Epoch == math.MaxUint32 {
+		return nil, errors.New("msg: channel epoch cannot wrap around " +
+			"(C.5.2)")
 	}
 	if s.NewEpoch != cur.Epoch+1 {
 		return nil, errors.New("msg: splice must advance the epoch by one")
@@ -812,7 +1122,7 @@ func (s *SpliceProposal) Apply(cur *ChanOpen) (*ChanOpen, error) {
 	next := *cur
 	next.Capacity, next.Epoch = s.NewCapacity, s.NewEpoch
 	next.BalanceU, next.BalanceV = s.BalanceU, s.BalanceV
-	if err := next.Validate(); err != nil {
+	if err := next.validateParams(); err != nil {
 		return nil, err
 	}
 	return &next, nil

@@ -140,22 +140,30 @@ func EncodeNumC0(n int64) []byte {
 	return out
 }
 
-// pushData returns the canonical push for data (same rules as the Python
-// assembler: OP_0 for empty, OP_1..OP_16 for single bytes 1..16, direct
-// pushes up to 75 bytes, then PUSHDATA1/2).
-func pushData(d []byte) []byte {
+// pushData returns the canonical push for data under the given mode (same
+// rules as the Python assembler: OP_0 for empty, OP_1NEGATE for 0x81 in
+// ModeC0, OP_1..OP_16 for single bytes 1..16, direct pushes up to 75 bytes,
+// then PUSHDATA1/2/4).
+func pushData(d []byte, mode Mode) []byte {
 	n := len(d)
 	switch {
 	case n == 0:
 		return []byte{txscript.OP_0}
+	case mode == ModeC0 && n == 1 && d[0] == 0x81:
+		return []byte{txscript.OP_1NEGATE}
 	case n == 1 && d[0] >= 1 && d[0] <= 16:
 		return []byte{txscript.OP_1 - 1 + d[0]}
 	case n <= 75:
 		return append([]byte{byte(n)}, d...)
 	case n <= 255:
 		return append([]byte{txscript.OP_PUSHDATA1, byte(n)}, d...)
-	default:
+	case n <= 65535:
 		return append([]byte{txscript.OP_PUSHDATA2, byte(n), byte(n >> 8)}, d...)
+	default:
+		return append([]byte{
+			txscript.OP_PUSHDATA4,
+			byte(n), byte(n >> 8), byte(n >> 16), byte(n >> 24),
+		}, d...)
 	}
 }
 
@@ -168,12 +176,12 @@ func Assemble(tokens []Token, mode Mode) ([]byte, error) {
 			out = append(out, t.Op)
 		case tokNum:
 			if mode == ModeC0 {
-				out = append(out, pushData(EncodeNumC0(t.Num))...)
+				out = append(out, pushData(EncodeNumC0(t.Num), mode)...)
 			} else {
-				out = append(out, pushData(EncodeNumC2(t.Num))...)
+				out = append(out, pushData(EncodeNumC2(t.Num), mode)...)
 			}
 		case tokData:
-			out = append(out, pushData(t.Data)...)
+			out = append(out, pushData(t.Data, mode)...)
 		default:
 			return nil, fmt.Errorf("script: bad token")
 		}

@@ -876,6 +876,119 @@ or the issuer reissues. The operator gains nothing from it. Requiring an
 amount-only rewrite to raise by at least `DUST_MIN` would close it; that
 is a rule change left to the owner.
 
+### F49. The recipient could make a merge voucher pay again without the operator
+
+Up to 0.16.0 a merge voucher named an amount to raise the target to, so
+the target's amount was the only record of the payment (issue 19). The
+target is the recipient's. It could carve the target down, drain it into
+its own slot under its old body at a lower amount, and redeem the same
+signature again. Lowering the target before the first redemption also
+overpaid. On compiled FULL, MID and CCV scripts a voucher for 50,000 sat
+paid 110,000. 0.16.0's rule, and a ledger of the target's `seq`, cover
+only writes the operator co-signs, and it co-signs none of these. Status:
+fixed in spec 0.17.0. The voucher names a level of the source and nothing
+of the target (7.5.4), under new tags, and 9.5 has the floor rule.
+`TestMergeVoucherPaysWhatWasSigned` runs without the ledger. Lean:
+`merge_spent_stays_spent`, `merge_target_free`. `formal/tla/MergeReplay.tla`
+compares the designs.
+
+### F50. A negative zero passed the `0xC0` lock-time checks
+
+The `0xC0` scripts took `evict_after` as a number and `PADZ` bytes and
+checked the number with `OP_CHECKLOCKTIMEVERIFY`. 10.6 relied on BIP-65
+to reject negative operands, but it accepts a negative zero. At 128, 32,768
+and 8,388,608 a negative zero also has the leaf's bytes. If a miner
+ignored `MINIMALDATA`, those leaves could be evicted or, in `RECLAIM_1`
+and the reclaim branch of `REWRITE_h`, taken by the operator at any
+height. On mainnet only the last is still to come. Status: fixed in spec
+0.17.0, with `NONNEG` before every such check (4 bytes each).
+`tools/test_guards.py` runs the attack in MIN, MID and CCV `0xC0`, with
+the check removed and with the scripts as compiled.
+`script/numeric_test.go` checks the number rules against btcd. The same
+check is needed on the level `Y` of the new merge scripts.
+
+### F51. A pending write of the source made a signed level ambiguous
+
+The floor rule does not cover when a co-signed write of the source
+confirms. If the operator computes a level from a decrease that has not
+confirmed, the voucher can be redeemed at the old amount. If two
+competing writes give one new body different amounts, no level is right
+for both. And if a payment is released on the old body while a write to a
+new one is pending, the recipient loses it. Status: spec 0.17.0 adds the
+quiet period (9.5, 9.6.3). Writes are signed only over a final state, and
+no payment is signed or released until the outcome is final. `QuietPeriod`
+in `txn/quiet.go` refuses new vouchers and preimage releases until then,
+and requires the source to be in the party's latest final state. It does
+not check that a write is signed only over a final state (9.5). Found by `formal/tla/FloorRule.tla`. That did not cover
+replacement vouchers, which the quiet period exempts. If the operator
+signed two versions of a write that gave one new body 190,000 and 120,000
+sat, a replacement for 50,000 computed from the lower one paid 120,000.
+This worked in the Go builders for all four tiers with merges. The model
+signed a write and its replacement vouchers in one step, so it never
+reached this. The first fix required that order and forbade a version that
+gave the body another amount, which was not enough. A merge can come
+between two versions that give it the same amount. In the same builders
+and the ledger, 150,000 sat was then paid with 100,000 owed. The model now
+builds a write, signs its vouchers and takes each signature in separate
+steps. It finds both attacks, the second without a reorganisation. 9.5 now
+makes a version the output spent and the root it leaves. The ledger
+records it at the build, refuses a replacement voucher over a body with
+two versions, and refuses another version after a voucher
+(`TestReplacementNeedsOneVersion`). A review then found two more ways for
+the body to hold another amount. One is a write that lowers the source and
+keeps its body, since a level computed from it can be redeemed before it
+confirms. The model only missed this because it did not let a replacement
+voucher name such a body, which neither 9.5 nor the code ruled out. The
+other is a `SPLIT` that creates the same body as a write. Each paid
+150,000 sat with 100,000 owed. 9.5 now rules out both. The ledger marks a
+body that a write lowers, unless the write is a 7.9 rule 8 transfer, and
+records the claim leaf of a carve as a version
+(`TestReplacementNeedsOneAmount`). The model now allows such a voucher
+unless the ledger's mark stops it, and breaks in 5 steps without the mark.
+It has no carves, so only the Go tests cover `SPLIT`. With that rule, signing a write over a
+state that is not final no longer breaks the model. Its old counterexample
+was the second attack. 9.5 keeps the rule.
+
+### F52. The Lean CI step passed when the build failed
+
+`lake build | tee build.log && ! grep -q sorryAx build.log` took its
+status from `tee`. If the build stopped before the axiom audit, the log
+had no `sorryAx` and the step passed. Status: fixed. The step sets
+`pipefail`.
+
+### F53. A carve voucher could copy a merge voucher's source
+
+`FloorLedger` checked a carve when a builder made it, but not a carve
+voucher when it was signed. The holder can redeem one without the
+operator's ledger. If its claim leaf has the source's body, the same
+merge voucher can draw on both leaves. The ledger also refused only a
+carve that came after the merge voucher, so signing the carve voucher
+first got past both the ledger and 9.5. In the Go builders for FULL, MID
+and both CCV tiers, a voucher for 50,000 sat paid 100,000 in either
+order. Only the operator loses, and it must have signed for two leaves
+with one `(owner_key, nonce)`. Status: fixed in spec 0.17.0 (9.5 rules 3
+and 4, `SignCarveVoucher`). `TestCarveVoucherReplaysMerge` shows the
+double payment with `SignVoucher` and the refusals in both orders. The
+TLA+ models do not cover it, and rule 3 is enforced only in part (9.5).
+
+### F54. What a carve leaves could match a merge voucher's body
+
+A partial carve leaves its source with `seq + 1`, and nothing checked
+that body. A replacement voucher over `seq + 1` names the body of a
+write. If the write lowers the amount and never confirms, a carve of the
+old body reaches the same body at a higher amount. In the Go builders, a
+replacement for 50,000 sat paid 120,000. A co-signed write that lowers
+`seq` followed by a carve also reached a body whose voucher had already
+paid, and it paid another 50,000. Both worked in FULL, MID and both CCV
+tiers. Only the operator loses. The independent review of F53's fix found
+both. A `SPLIT` that drains the source and gives its pair to the claim
+leaf has the same effect. It was found by reading, and no overpayment was
+run. Status: fixed in spec 0.17.0 (9.5 rules 3 and 5). `FloorLedger`
+records the body a carve leaves, and its builders refuse a claim leaf with
+the pair of any leaf in the current state. `TestCarveResidualRevivesMerge`
+shows both payments without the ledger, and the refusals in both orders.
+The TLA+ models do not cover it.
+
 ## 3. Things deliberately left out
 
 * Aggregate per-node keys for cooperative subtree replacement (spec 13.5):

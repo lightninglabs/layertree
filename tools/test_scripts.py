@@ -2188,12 +2188,12 @@ class PendingWorld:
     heights 1 and 2, in the credit-leaf configuration (UPDATE^x, exact exits,
     REWRITE_h^x)."""
 
-    def __init__(self, depth):
+    def __init__(self, depth, rewrite_x=True):
         self.depth = depth
         self.rk = pubkey_x(RECLAIM_SK)
         op_pk = pubkey_x(sk("operator"))
-        self.opts = ls.TreeOptions(op_pk, TREE_ID, exit_ks=(1,), exact=True, update_x=True,
-                                   claim=False, claim_x=True, rewrite_heights=(1, 2), rewrite_x=True,
+        self.opts = ls.TreeOptions(op_pk, TREE_ID, exit_ks=(1,), exact=True, update_x=rewrite_x,
+                                   claim=False, claim_x=rewrite_x, rewrite_heights=(1, 2), rewrite_x=rewrite_x,
                                    reclaim_key=self.rk, claim_m=True, claim_hm=True)
         self.w = World(depth, "D", scripts=self.opts.at_depth(depth))
         self.rcpt = pubkey_x(sk("rcpt-exit"))
@@ -2209,136 +2209,177 @@ class PendingWorld:
                        int.from_bytes(lt.sha256(label.encode())[:4], "little"), seq)
 
 
-def _merge_case(pw, p_slot, l_slot, P, L, X, preimage=None, signer="operator-owner", flag=None,
-                tree_id=TREE_ID, msg_target=None, msg_x=None):
+def _merge_case(pw, p_slot, l_slot, P, L, Y, preimage=None, signer="operator-owner", flag=None,
+                tree_id=TREE_ID, msg_y=None, vsig=None):
     """Build a CLAIM^m (or CLAIM^hm with a preimage) redemption against the pair."""
     w = pw.w
     w.tree.leaves = {p_slot: P, l_slot: L, 0: mk_leaf("alice", 50_000)}
     root = w.tree.root()
     t1 = w.clone()
     try:
-        lt.apply_merge(t1, p_slot, l_slot, X)
+        lt.apply_merge(t1, p_slot, l_slot, Y)
     except AssertionError:
         # an invalid merge, for a negative: build what the transaction would
-        # claim (target at X, source lowered or emptied, amounts clamped)
-        d = X - L.amount
-        t1.leaves[l_slot] = L.with_amount_seq(max(X, 0), L.seq)
-        if P.amount - d > 0:
-            t1.leaves[p_slot] = P.with_amount_seq(P.amount - d, P.seq)
+        # claim (source at Y or emptied, the target raised, amounts clamped)
+        t1.leaves[l_slot] = L.with_amount_seq(max(L.amount + P.amount - Y, 0), L.seq)
+        if Y > 0:
+            t1.leaves[p_slot] = P.with_amount_seq(Y, P.seq)
         else:
             t1.leaves.pop(p_slot, None)
     r1 = t1.root()
     ctx = w.ctx([(r1[1], w.spk(r1))], extra_in=(600, P2WPKH))
     ph = lt.sha256(preimage) if preimage is not None else None
-    msg = lt.voucher_m_msg(tree_id, P, msg_target or L, msg_x if msg_x is not None else X, ph)
-    vsig = schnorr_sign(msg, sk(signer))
+    msg = lt.voucher_m_msg(tree_id, P, msg_y if msg_y is not None else Y, ph)
+    vsig = vsig or schnorr_sign(msg, sk(signer))
     left, right = (P, L) if p_slot % 2 == 0 else (L, P)
     f = flag if flag is not None else (b"\x01" if p_slot % 2 == 0 else b"")
     path = w.tree.path(min(p_slot, l_slot), height=1)
-    wit = w.path_witness(path, 1) + [left.serialize(), right.serialize(), f, lt.le64(X), vsig]
+    wit = w.path_witness(path, 1) + [left.serialize(), right.serialize(), f, lt.le64(Y), vsig]
     if preimage is not None:
         wit.append(preimage)
     return wit + [root[0], w.m], ctx, t1
 
 
+def merge_floor_cases(tag, pw, case, run, tree_id=TREE_ID):
+    """What a level on the source has to guarantee (7.5.4), for every suite
+    with a merge. case(P, L, Y, **kw) builds a CLAIM^m against the pair and
+    returns (witness, ctx, new tree); run(witness, ctx) executes it.
+
+    The target's owner can give the target any body and amount without the
+    operator (7.5.2, a full drain into its own slot), so each case gives it
+    one such target and checks what the voucher still draws."""
+    P, L = pw.pending(20_000, 700_000), pw.landing(10_000)
+    paid = P.with_amount_seq(17_000, 0)
+
+    def draws(src, tgt, y, msg):
+        wit, ctx, t1 = case(src, tgt, y)
+        before = src.amount
+        left = t1.leaves[2].amount if 2 in t1.leaves else 0
+        try:
+            run(wit, ctx)
+        except ScriptError as e:
+            check(False, f"{tag} {msg}: {str(e)[:120]}")
+            return
+        check(before - left == before - y and t1.leaves[3].amount == tgt.amount + before - y, f"{tag} {msg}")
+
+    # after the redemption, whatever the target has become
+    other = pw.landing(4_000, label="L2", lease=950_000, seq=5)
+    for tgt, what in ((L.with_amount_seq(13_000, 0), "as the merge left it"),
+                      (L.with_amount_seq(4_000, 0), "carved and restored to its old body at a lower amount"),
+                      (L.with_amount_seq(1_000, 7), "carved down"), (other, "another leaf of the recipient's")):
+        wit, ctx, _ = case(paid, tgt, 17_000)
+        expect_fail(lambda: run(wit, ctx), f"{tag} a redeemed voucher replayed with the target {what}")
+
+    # before it, the draw does not depend on the target
+    draws(P, L.with_amount_seq(1_000, 0), 17_000, "a target lowered first does not enlarge the draw")
+    draws(P, L.with_amount_seq(40_000, 0), 17_000, "a target raised first does not shrink the draw")
+    draws(P, L.with_amount_seq(1_000, 7), 17_000, "a target its owner has carved still collects")
+    draws(P, other, 17_000, "another leaf of the recipient's at the sibling collects")
+
+    # a top-up under the same body is paid out: the operator's own loss
+    draws(P.with_amount_seq(20_500, 0), L, 17_000, "a top-up after signing is drawn with the rest")
+    draws(pw.pending(3_001, 700_000), L, 0, "a one-satoshi top-up no longer blocks a full draw")
+    draws(pw.pending(20_000, 700_000), L, lt.DUST_MIN, "the source may keep exactly DUST_MIN")
+
+    # the retired messages, with the numbers that would hurt most
+    old = lambda tail: schnorr_sign(lt.tagged_hash("LayerTree/voucher-merge", tree_id + P.body() + tail),
+                                    sk("operator-owner"))
+    for tail, what in ((L.body() + lt.le64(13_000), "a retired voucher for X = 13,000 read as a level of the source"),
+                       (lt.le64(13_000), "the new message under the retired tag")):
+        wit, ctx, _ = case(P, L, 13_000, vsig=old(tail))
+        expect_fail(lambda: run(wit, ctx), f"{tag} {what}")
+
+
 def test_merge(depth, verbose=True):
-    """CLAIM^m and CLAIM^hm (design/pending-receive.md R2): raise the source's
-    sibling, owned by the source's exit key, to an absolute amount."""
+    """CLAIM^m and CLAIM^hm (design/pending-receive.md R2): lower the source
+    to an absolute amount and raise its sibling, owned by the source's exit
+    key, by the difference."""
     pw = PendingWorld(depth)
     w = pw.w
     pre = lt.sha256(b"receive-preimage")
     P = pw.pending(20_000, 700_000)
     L = pw.landing(10_000)
     # hash-locked: raise L from 10,000 to 13,000, source on the left
-    wit, ctx, t1 = _merge_case(pw, 2, 3, P, L, 13_000, pre)
+    wit, ctx, t1 = _merge_case(pw, 2, 3, P, L, 17_000, pre)
     it = w.run("CLAIM_HM", wit, ctx)
     check(t1.leaves[3].amount == 13_000 and t1.leaves[2].amount == 17_000 and t1.leaves[2].seq == P.seq,
-          "CLAIM^hm: target raised to X, source lowered by the difference, source seq unchanged")
+          "CLAIM^hm: source lowered to Y, target raised by the difference, source seq unchanged")
     hm_size, hm_wit = len(w.compiled["CLAIM_HM"]), sum(len(x) for x in wit)
     # source on the right
-    wit_r, ctx_r, _ = _merge_case(pw, 5, 4, P, L, 13_000, pre)
+    wit_r, ctx_r, _ = _merge_case(pw, 5, 4, P, L, 17_000, pre)
     w.run("CLAIM_HM", wit_r, ctx_r)
     check(True, "CLAIM^hm with the source on the right of the pair")
     # plain merge
-    wit_m, ctx_m, _ = _merge_case(pw, 2, 3, P, L, 12_500)
+    wit_m, ctx_m, _ = _merge_case(pw, 2, 3, P, L, 17_500)
     w.run("CLAIM_M", wit_m, ctx_m)
     check(True, "CLAIM^m raises the target with no preimage")
     m_size = len(w.compiled["CLAIM_M"])
     # draining the source makes its position E_0
-    wit_d, ctx_d, t_d = _merge_case(pw, 2, 3, P, L, 30_000)
+    wit_d, ctx_d, t_d = _merge_case(pw, 2, 3, P, L, 0)
     w.run("CLAIM_M", wit_d, ctx_d)
     check(2 not in t_d.leaves, "CLAIM^m draining the source leaves E_0")
 
-    # replay and ordering: target levels are absolute
+    # replay and ordering: the source's level is absolute
     raised = L.with_amount_seq(13_000, L.seq)
     lowered = P.with_amount_seq(17_000, P.seq)
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case(pw, 2, 3, lowered, raised, 13_000, pre)[:2]),
-                "CLAIM^hm replayed after the target reached X")
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case(pw, 2, 3, lowered, raised, 11_000, pre)[:2]),
-                "CLAIM^hm older, smaller target after a larger one")
+    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case(pw, 2, 3, lowered, raised, 17_000, pre)[:2]),
+                "CLAIM^hm replayed after the source reached Y")
+    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case(pw, 2, 3, lowered, raised, 19_000, pre)[:2]),
+                "CLAIM^hm older, higher level after a lower one")
     w.run("CLAIM_HM", *_merge_case(pw, 2, 3, P.with_amount_seq(19_000, 0),
-                                   L.with_amount_seq(11_000, 0), 13_000, pre)[:2])
-    check(True, "CLAIM^hm newer target after an older one moves only the difference")
+                                   L.with_amount_seq(11_000, 0), 17_000, pre)[:2])
+    check(True, "CLAIM^hm newer level after an older one moves only the difference")
 
     # negatives, one per rule
     expect_fail(lambda: w.run("CLAIM_HM", wit[:-3] + [lt.sha256(b"x")] + wit[-2:], ctx),
                 "CLAIM^hm wrong preimage")
     expect_fail(lambda: w.run("CLAIM_HM", wit[:-3] + [pre[:31]] + wit[-2:], ctx),
                 "CLAIM^hm preimage not 32 bytes")
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case(pw, 2, 3, P, L, 13_000, pre, signer="rcpt-exit")[:2]),
+    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case(pw, 2, 3, P, L, 17_000, pre, signer="rcpt-exit")[:2]),
                 "CLAIM^hm voucher not by the source owner")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 13_000, tree_id=w.m)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 17_000, tree_id=w.m)[:2]),
                 "CLAIM^m voucher over m instead of tree_id")
-    plain = _merge_case(pw, 2, 3, P, L, 13_000)[0]
+    plain = _merge_case(pw, 2, 3, P, L, 17_000)[0]
     expect_fail(lambda: w.run("CLAIM_HM", plain[:-2] + [pre] + plain[-2:], ctx),
                 "CLAIM^hm with a plain merge voucher")
     expect_fail(lambda: w.run("CLAIM_M", wit[:-3] + wit[-2:], ctx),
                 "CLAIM^m with a hash-locked merge voucher")
     stranger = pw.landing(10_000, owner=pubkey_x(sk("operator-owner")))
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, stranger, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, stranger, 17_000)[:2]),
                 "CLAIM^m into a sibling the source's exit key does not own")
     elsewhere = lt.Leaf(10_000, pubkey_x(sk("elsewhere-exit")), pw.rcpt, w.op_pk, 900_000,
                         int.from_bytes(lt.sha256(b"L")[:4], "little"), 0)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, elsewhere, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, elsewhere, 17_000)[:2]),
                 "CLAIM^m into a sibling owned by the source's exit key but exiting to another key")
     flagged = pw.landing(10_000, evictor=pw.rk)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, flagged, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, flagged, 17_000)[:2]),
                 "CLAIM^m into a reclaimable target")
     final_t = pw.landing(10_000, seq=ls.SEQ_FINAL)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, final_t, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, final_t, 17_000)[:2]),
                 "CLAIM^m into a SEQ_FINAL target")
     final_s = pw.pending(20_000, 700_000, seq=ls.SEQ_FINAL)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, final_s, L, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, final_s, L, 17_000)[:2]),
                 "CLAIM^m from a SEQ_FINAL source")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 10_000)[:2]),
-                "CLAIM^m with X not above the target's amount")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 30_001)[:2]),
-                "CLAIM^m drawing more than the source holds")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 29_800)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 20_000)[:2]),
+                "CLAIM^m with Y equal to the source's amount")
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 20_001)[:2]),
+                "CLAIM^m with Y above the source's amount")
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 200)[:2]),
                 "CLAIM^m leaving a sub-dust residual")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 13_000, flag=b"")[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 17_000, flag=b"")[:2]),
                 "CLAIM^m with the source flag pointing at the target")
-    wit_x, ctx_x, _ = _merge_case(pw, 2, 3, P, L, 13_000)
-    expect_fail(lambda: w.run("CLAIM_M", wit_x[:-4] + [lt.le64(13_000)[:7]] + wit_x[-3:], ctx_x),
-                "CLAIM^m with a 7-byte X")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 13_000, msg_x=14_000)[:2]),
-                "CLAIM^m with X other than the signed target")
-    wit_o, _, t_o = _merge_case(pw, 2, 3, P, L, 13_000)
+    wit_x, ctx_x, _ = _merge_case(pw, 2, 3, P, L, 17_000)
+    expect_fail(lambda: w.run("CLAIM_M", wit_x[:-4] + [lt.le64(17_000)[:7]] + wit_x[-3:], ctx_x),
+                "CLAIM^m with a 7-byte Y")
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 17_000, msg_y=16_000)[:2]),
+                "CLAIM^m with Y other than the signed level")
+    wit_o, _, t_o = _merge_case(pw, 2, 3, P, L, 17_000)
     r_o = t_o.root()
     expect_fail(lambda: w.run("CLAIM_M", wit_o, w.ctx([(r_o[1] - 1, w.spk(r_o))], extra_in=(600, P2WPKH))),
                 "CLAIM^m with output 0 short")
 
-    # the exact-fit funding hole: a one-satoshi top-up leaves a sub-dust
-    # residual and blocks the voucher; DUST_MIN of headroom survives any top-up
-    tight = pw.pending(3_000, 700_000)
-    w.run("CLAIM_HM", *_merge_case(pw, 2, 3, tight, L, 13_000, pre)[:2])
-    check(True, "CLAIM^hm draining an exactly funded pending leaf")
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case(pw, 2, 3, tight.with_amount_seq(3_001, 0), L, 13_000, pre)[:2]),
-                "CLAIM^hm blocked by a one-satoshi top-up of an exactly funded pending leaf")
-    roomy = pw.pending(3_000 + lt.DUST_MIN, 700_000)
-    for extra in (0, 1, 50_000):
-        w.run("CLAIM_HM", *_merge_case(pw, 2, 3, roomy.with_amount_seq(roomy.amount + extra, 0), L, 13_000, pre)[:2])
-    check(True, "CLAIM^hm with DUST_MIN of headroom redeems after any top-up")
+    merge_floor_cases("CLAIM^m", pw, lambda p, l, y, **k: _merge_case(pw, 2, 3, p, l, y, **k),
+                      lambda wit_, ctx_: w.run("CLAIM_M", wit_, ctx_))
     if verbose:
         print(f"CLAIM^m D={depth}: script {m_size} B; CLAIM^hm script {hm_size} B, witness {hm_wit} B, varops {it.cost}")
     return hm_size, hm_wit
@@ -2431,10 +2472,13 @@ def test_pending_rewrite(depth, verbose=True):
     """The R1/R3 rewrite: a non-interactive window settlement (R3), a reclaim
     and roll of the pending leaf after its deadline (R1), and the negatives
     that keep both away from every other leaf."""
-    pw = PendingWorld(depth)
     T = 700_000
-    P, L = pw.pending(20_000, T), pw.landing(10_000)
-    for name in ("REWRITE_R_1", "REWRITE_XR_1"):
+    for name, rx in (("REWRITE_R_1", False), ("REWRITE_XR_1", True)):
+        pw = PendingWorld(depth, rewrite_x=rx)
+        other_name = "REWRITE_R_1" if rx else "REWRITE_XR_1"
+        check(name in pw.w.compiled and other_name not in pw.w.compiled,
+              f"PendingWorld(rewrite_x={rx}) carries {name} in place of {other_name}")
+        P, L = pw.pending(20_000, T), pw.landing(10_000)
         # R3: settle 7,000 from P into L with the operator's signature alone
         _pending_rewrite(pw, name, 2, 1, {0: P, 1: L},
                          {0: P.with_amount_seq(13_000, 0), 1: L.with_amount_seq(17_000, 0)})
@@ -2658,6 +2702,96 @@ def test_exit_sparse_large(depth=32, n=1 << 16, verbose=True):
     return it, sl_, wl_, occupied, mean
 
 
+def test_covenant_hardening_full():
+    """Regression checks for FULL TreeOptions rewrite_x non-co-emission,
+    height >= 1 cohort bounds, lt.apply_claim full drain (including same-slot
+    CLAIM_X drain), BIP-341 65-byte hash_type handling, negative stack/shift
+    indices, and OP_PUSHDATA4."""
+    op_pk = pubkey_x(sk("operator"))
+    rk = pubkey_x(RECLAIM_SK)
+    for rk_opt, plain_nm, x_nm in ((None, "REWRITE_2", "REWRITE_X_2"),
+                                   (rk, "REWRITE_R_2", "REWRITE_XR_2")):
+        s_plain = ls.TreeOptions(op_pk, TREE_ID, evict_heights=(0, 2), rewrite_heights=(0, 2),
+                                 rewrite_x=False, detach_heights=(0, 2), reclaim_key=rk_opt).at_depth(4)
+        s_x = ls.TreeOptions(op_pk, TREE_ID, evict_heights=(0, 2), rewrite_heights=(0, 2),
+                             rewrite_x=True, detach_heights=(0, 2), reclaim_key=rk_opt).at_depth(4)
+        check(plain_nm in s_plain and x_nm not in s_plain,
+              f"FULL TreeOptions(rewrite_x=False) emits {plain_nm} alone")
+        check(x_nm in s_x and plain_nm not in s_x,
+              f"FULL TreeOptions(rewrite_x=True) emits {x_nm} in place of {plain_nm}")
+        for zero_nm in ("EVICT_SUBTREE_0", "REWRITE_0", "REWRITE_X_0", "REWRITE_R_0", "REWRITE_XR_0", "DETACH_0"):
+            check(zero_nm not in s_plain and zero_nm not in s_x,
+                  f"FULL TreeOptions drops height=0 script {zero_nm}")
+    for label, fn in (("evict_subtree_script", lambda: ls.evict_subtree_script(4, 0, op_pk)),
+                      ("rewrite_script", lambda: ls.rewrite_script(4, 0, op_pk)),
+                      ("detach_script", lambda: ls.detach_script(4, 0, op_pk, bytes(32))),
+                      ("detached_taptree_root", lambda: ls.detached_taptree_root(0, op_pk, TREE_ID))):
+        try:
+            fn()
+            check(False, f"FULL {label} rejects height=0")
+        except AssertionError:
+            check(True, f"FULL {label} rejects height=0")
+
+    # lt.apply_claim full drain and same-slot CLAIM_X full drain
+    t_ref = lt.Tree(4)
+    src = mk_leaf("credit", 20_000, op_pk, 800_000)
+    src = lt.Leaf(20_000, pubkey_x(sk("rcpt-exit")), pubkey_x(sk("operator-owner")), op_pk, 800_000, 11, 0)
+    t_ref.leaves = {2: src}
+    drained_other = lt.Leaf(20_000, pubkey_x(sk("rcpt-new-exit")), pubkey_x(sk("rcpt-owner")), op_pk, 800_000, 12, 0)
+    t_other = lt.Tree(4); t_other.leaves = {2: src}
+    lt.apply_claim(t_other, 2, 5, drained_other)
+    check(2 not in t_other.leaves and t_other.leaves.get(5) == drained_other,
+          "lt.apply_claim full drain deletes source_slot and inserts claim_slot")
+    t_same = lt.Tree(4); t_same.leaves = {2: src}
+    lt.apply_claim(t_same, 2, 2, drained_other)
+    check(list(t_same.leaves.keys()) == [2] and t_same.leaves[2] == drained_other,
+          "lt.apply_claim full drain into the emptied source_slot succeeds")
+
+    # On-chain FULL CLAIM_X full drain reusing the emptied source slot
+    w = World(4, "D", scripts={"CLAIM_X": ls.claim_script(4, TREE_ID, "D", exit_consent=True)})
+    w.tree.leaves = {2: src, 0: mk_leaf("alice", 50_000)}
+    root = w.tree.root()
+    spath = w.tree.path(2)
+    t1 = w.clone(); lt.apply_claim(t1, 2, 2, drained_other); r1 = t1.root()
+    cpath = w.clone()
+    del cpath.leaves[2]
+    cpath_w = w.path_witness(cpath.path(2))
+    ctx = w.ctx([(r1[1], w.spk(r1))], extra_in=(600, P2WPKH))
+    vsig = schnorr_sign(lt.voucher_msg(TREE_ID, src, drained_other), sk("operator-owner"))
+    xsig = schnorr_sign(ctx.sighash(), sk("rcpt-exit"))
+    w.run("CLAIM_X", cpath_w + w.path_witness(spath) + [src.serialize(), drained_other.serialize(),
+                                                        vsig, xsig, root[0], w.m], ctx)
+    check(True, "FULL CLAIM_X full drain into the emptied source slot succeeds on-chain")
+
+    # BIP-341 65-byte hash_type support in script_sim
+    signer_sk = sk("ht-signer")
+    signer_pk = pubkey_x(signer_sk)
+    prog = assemble([signer_pk, "OP_CHECKSIG"], "c2")
+    ht_ctx = TxContext([(10_000, P2WPKH), (5_000, P2WPKH)], [(9_000, P2WPKH)], tapleaf_hash=lt.tapleaf_hash(prog))
+    for ht in (0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
+        sig65 = schnorr_sign(ht_ctx.sighash(ht), signer_sk) + bytes([ht])
+        Interp(ht_ctx, mode="c2").run(prog, [sig65])
+        check(True, f"script_sim accepts valid 65-byte signature with hash_type {ht:#04x}")
+    for bad_ht in (0x00, 0x04, 0x80, 0x84, 0xff):
+        bad65 = schnorr_sign(ht_ctx.sighash(0x00), signer_sk) + bytes([bad_ht])
+        expect_fail(lambda b=bad65: Interp(ht_ctx, mode="c2").run(prog, [b]),
+                    f"script_sim rejects 65-byte signature with invalid hash_type {bad_ht:#04x}")
+    ht_ctx_oob = TxContext([(10_000, P2WPKH), (5_000, P2WPKH)], [(9_000, P2WPKH)],
+                           input_index=1, tapleaf_hash=lt.tapleaf_hash(prog))
+    expect_fail(lambda: Interp(ht_ctx_oob, mode="c2").run(prog, [bytes(64) + b"\x03"]),
+                "script_sim rejects SIGHASH_SINGLE when input_index >= len(outputs)")
+
+    # Negative indices on OP_PICK / OP_ROLL / OP_DOWNSHIFT and OP_PUSHDATA4
+    for op in ("OP_PICK", "OP_ROLL"):
+        s_neg = assemble(["OP_1", "OP_1", b"\x81", op, "OP_2DROP", "OP_1"], "c0")
+        expect_fail(lambda sc=s_neg: Interp(None, mode="c0").run(sc, []), f"script_sim rejects negative {op}")
+    big_blob = b"\xab" * 70_000
+    s_big = assemble([big_blob, "OP_SIZE", 70_000, "OP_EQUALVERIFY", "OP_DROP", 1], "c2")
+    check(s_big[0] == 0x4e, "assemble emits OP_PUSHDATA4 for >65535-byte push")
+    Interp(None, mode="c2").run(s_big, [])
+    check(True, "Interp decodes OP_PUSHDATA4 cleanly")
+
+
 if __name__ == "__main__" and "--subtree" not in sys.argv and "--rewrite" not in sys.argv:
     for d, h in ((16, 2), (16, 4)):
         test_evict_subtree(d, h)
@@ -2696,6 +2830,7 @@ if __name__ == "__main__" and "--subtree" not in sys.argv and "--rewrite" not in
         test_all(d, "S")
     ls.COMPRESSION["S"] = "empty"
     test_splice_edges()
+    test_covenant_hardening_full()
     test_exit_sparse_large()
     print(f"\n{CHECKS} checks, {FAILS} failures")
     sys.exit(1 if FAILS else 0)

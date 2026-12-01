@@ -192,34 +192,40 @@ policy and advises asking the operator for a cooperative exit first.
 \begin{algorithm}
 \caption{Follow \textendash\ member or tower, on each spend of the tree output}\label{alg:follow}
 \pseudocode[linenumbering,codesize=\scriptsize]{%
-\kw{input:}\ (\ell, \pi, r, o),\ \text{and a transaction } \mathsf{tx}' \text{ that spends } o \text{ at input 0} \\
-\text{read from } \mathsf{tx}'\text{'s witness: changed positions, paths used, old and new nodes} \\
-r' \gets \text{the root committed by } \vout_0 \text{ of } \mathsf{tx}' \text{ (} \Emp_D \text{ if the tree is gone)} \\
-\kw{if}\ \text{the position of } \ell \text{ changed:}\ \ell \gets \text{the new leaf the witness shows (or none)} \\
-\kw{else}\ \text{replace the one entry of } \pi \text{ where the two paths diverge} \\
-\pcind \text{by the node the witness computes at that height} \\
-\kw{if}\ \ell \ne \text{none and } \fold(\nd{\ell}, \pi) \ne r'\text{:} \\
-\pcind \text{ask the operator for the path and } \kw{check}\ \text{it against } r' \\
-(r, o) \gets (r', (\mathsf{txid}(\mathsf{tx}'), 0))
+\kw{input:}\ (\ell, \pi, r, o, D, m, \mathsf{opts}),\ \text{and a transaction } \mathsf{tx}' \text{ that spends } o \text{ at input 0} \\
+\kw{if}\ \mathsf{tx}' \text{ is } \tr{DETACH}_h \text{ over the aligned cohort containing } \ell\text{:} \\
+\pcind \pi \gets \text{lower } h \text{ entries of } \pi;\ m_h \gets \mathsf{compile}(\mathsf{opts}, h) \\
+\pcind (D, m, r, o) \gets (h, m_h, R_h,\ (\mathsf{txid}(\mathsf{tx}'), 1));\ \kw{return} \\
+\text{decode } \mathsf{tx}'\text{'s witness into sequential steps (or a height-}h\text{ subtree update) and } r' \text{ at } \vout_0 \\
+\kw{for}\ \text{each step in execution order:} \\
+\pcind \kw{if}\ \text{the step covers } \ell\text{'s position: update } \ell \text{ (and } \pi[0..h{-}1] \text{ if } \tr{REWRITE}_h\text{) from the witness} \\
+\pcind \kw{else}\ \text{replace the entry of } \pi \text{ at the divergence height by the step's new ancestor node} \\
+\kw{assert}\ \ell = \text{none or } \fold(\nd{\ell}, \pi) = r' \\
+(r, o) \gets (r',\ (\mathsf{txid}(\mathsf{tx}'), 0))
 }
 \end{algorithm}%
-Line~2 uses the fact that every transition publishes the sibling paths
-it used and its old and new nodes (spec~9.7). Line~5 is the whole of path
-maintenance: of the siblings along a member's path, only the ancestor of
-the changed position at the level where the two paths diverge can change,
-and the witness computes its new value (Lemma~\ref{lem:path}, the Lean
-\lean{path\_maintenance}). Line~4 is the case where the leaf itself
-changes, which the member's own signature accounts for except where only
-the amount moves: a top-up, a merge (spec~7.5.4) or a reclaim-form
-transfer (7.9 rule~8), so a tower that holds an exit authorisation must
-track the leaf's bytes (spec~7.9 rule~3, 9.7). Line~7 is the fall-back
-the spec allows to a participant that has fallen behind: it can always
-catch up from the chain, or obtain the current path from the operator and
-verify it against the confirmed root. A light client cannot find the
-spends by scriptPubKey, since $\TreeSpk(r, m)$ changes with every
-transition; it follows the outpoint chain (design/towers.md). The spec
-does not say how often a member must run the algorithm, only that it
-MUST process every spend (spec~9.7).
+Lines 2 to 4 handle a cohort detach (\tr{DETACH}$_h$, spec~7.10, 9.7): when
+the detached subtree contains $\ell$, the cohort becomes an independent
+tree of depth $h$ at $\vout_1$ of $\mathsf{tx}'$ under taptree root
+$m_h = \mathsf{compile}(\mathsf{opts}, h)$, so a member or watchtower
+retains the creation option set $\mathsf{opts}$ (or precomputed
+$(h, m_h)$ scripts and control blocks) alongside $(\ell, \pi, r, o)$
+(spec~9.2, C.9.3), truncates $\pi$ to its lower $h$ levels, and follows
+$(\mathsf{txid}(\mathsf{tx}'), 1)$ thereafter; a detach of another cohort
+leaves $\ell$ in $\vout_0$ and acts as a single step replacing that
+subtree with $\Emp_h$. Lines 5 to 8 apply path maintenance across every
+remaining transition purely from the witness: a multi-step spend
+($\tr{CLAIM}$, $\tr{SPLIT}$, $\tr{EXIT}_K$, $\tr{JOINK}_K$) is folded one
+step at a time in execution order, updating at each step the single entry
+of $\pi$ where the two paths diverge (Lemma~\ref{lem:path}, the Lean
+\lean{path\_maintenance}), while an intra-cohort $\tr{REWRITE}_h$
+recomputes the post-rewrite subtree from the witness's $2^h$ expanded new
+elements to read both $\ell$'s new leaf (including unsigned amount-only
+changes under 7.9 rule~3, $\tr{CLAIM}^{m}$ of 7.5.4, or 7.9 rule~8) and
+its lower $h$ path entries directly. Line~9 therefore holds from chain data
+alone without querying an uncooperative operator; an offline participant
+that skipped blocks replays the outpoint chain or verifies a fresh path from
+the operator against $r'$ (spec~9.7).
 }
 
 % ------------------------------------------------------------------
@@ -423,13 +429,13 @@ keep cohorts full or detach them, and gives no mechanism.
 \pseudocode[linenumbering,codesize=\scriptsize]{%
 R\text{:}\ \text{draw } \rho;\ \eta \gets \mathsf{SHA256}(\rho);\ \text{invoice on } \eta;\ \text{the HTLC } (\eta, a, E) \text{ reaches } O \\
 O\text{:}\ \kw{require}\ E \ge T + \Dl + \text{time to settle from an on-chain preimage} \\
-O\text{:}\ X \gets \text{settled level of } L + a \\
-O\text{:}\ \kw{if}\ P.\amt < (X' - L.\amt) + \mathsf{DUST\_MIN} \text{ for } X' = X \text{ or an outstanding target:} \\
-\pcind \text{top up } P \text{ by an amount-only increase} \\
-O\text{:}\ \text{sign a } \tr{CLAIM}^{hm} \text{ voucher } V \text{ on } (\eta, X) \text{ against } P;\ \kw{send}\ V \text{ to } R \\
-R\text{:}\ \kw{verify}\ \text{in the confirmed tree: } P \text{ reclaimable, } L \text{ its sibling, } R\text{'s, not reclaimable,} \\
-\pcind P.\xk = L.\ok = L.\xk,\ \text{no } \mathsf{SEQ\_FINAL},\ V \text{ verifies under } P.\ok \text{ over } \mathsf{tree\_id}, \hat P, \hat L, X, \\
-\pcind X = \text{settled level of } L + a,\ P.\amt + L.\amt - X' \ge \mathsf{DUST\_MIN} \text{ for all outstanding } X', \\
+O\text{:}\ Y \gets \text{settled level of } P - a \\
+O\text{:}\ \kw{if}\ Y \notin \{0\} \cup [\mathsf{DUST\_MIN}, \infty) \text{: } \kw{refuse}; \\
+\pcind \text{durably record that } \hat P \text{ has a level signed (its amount MUST NOT be raised)} \\
+O\text{:}\ \text{sign a } \tr{CLAIM}^{hm} \text{ voucher } V \text{ on } (\eta, Y) \text{ against } P;\ \kw{send}\ V \text{ to } R \\
+R\text{:}\ \kw{verify}\ \text{in a final tree state: } P \text{ reclaimable, } L \text{ its sibling, } R\text{'s, not reclaimable,} \\
+\pcind P.\xk = L.\ok = L.\xk,\ \text{no } \mathsf{SEQ\_FINAL},\ V \text{ verifies under } P.\ok \text{ over } \mathsf{tree\_id}, \hat P, Y, \\
+\pcind Y \le \min(\text{settled level of } P,\ P.\amt) - a,\ Y \in \{0\} \cup [\mathsf{DUST\_MIN}, \infty), \\
 \pcind T \text{ at least } \Dl + \varepsilon \text{ away, and } L.\ea > T + \Dl\text{; else } \kw{refuse} \\
 R\text{:}\ \text{release } \rho \text{ (one preimage at a time per pair); hand } (V, \rho) \text{ to its tower} \\
 O\text{:}\ \kw{on}\ \text{learning } \rho\text{:}\ \text{settle the inbound HTLC; nothing reaches the chain}
@@ -444,19 +450,22 @@ landing leaf $L$, which the recipient owns and exits to. Line~1 has the
 recipient draw the preimage, the party the HTLC pays, as the ordering
 rules of \fn{Swap} require. Line~2 is rule~4 of the spec: $T$ must be
 chosen so that the HTLC cannot expire before the operator learns a
-preimage published late on-chain. Lines 3 to 5 are rule~1: the headroom is
-required, since a voucher that drains $P$ exactly would be blocked by any
-amount-only top-up, which leaves a sub-dust residual that
-$\Phi_{\tr{CLAIM}}$ check~11 rejects, after which the operator could
-reclaim the payment at $T$. Line~6 signs the merge voucher of
-$\Phi_{\tr{CLAIM}}$ (checks~9 to 12): it raises $L$ to the absolute level
-$X$ and lowers $P$ by the difference without advancing $P$'s $\sq$, so it
-voids nothing and an older, lower voucher is a no-op after a newer one.
-Lines 7 to 10 are the recipient's verification of rule~2, against the
-\emph{confirmed} tree and before it releases anything, which also
+preimage published late on-chain. Lines 3 to 5 are rule~1 and the floor
+rule of spec~9.5. The settled level is what $P$ was funded with, less
+every payment whose preimage has been released. Value added to $P$ under
+the same body would be paid out by the voucher too, so once a level is
+signed the operator must not co-sign a top-up, and it funds $P$ for the
+whole window before the first voucher. Line~6 signs the merge voucher of
+$\Phi_{\tr{CLAIM}}$ (checks~9 to 12): it lowers $P$ to the absolute level
+$Y$ and raises $L$ by the difference without advancing $P$'s $\sq$, so it
+voids nothing and an older voucher, with a higher level, is a no-op after
+a newer one. The voucher does not name $L$, so nothing done to $L$ changes
+what it pays or lets it pay twice.
+Lines 7 to 10 are the recipient's verification of rule~2, against a
+\emph{final} tree state and before it releases anything, which also
 excludes a pending leaf that is not $L$'s sibling or an $L$ that the
 operator could evict inside the window; line~11 is the release rule, one
-preimage at a time per pair, because the targets are levels of one leaf
+preimage at a time per pair, because the levels are those of one leaf
 and a second voucher that included an unsettled payment would hand the
 recipient that payment without its preimage. Before line~11 the
 operator has signed nothing it can lose, since $V$ needs a preimage that
@@ -469,11 +478,11 @@ The recipient holds a \emph{receive pair}: a pending leaf $P$ (owned by
 the operator, exit key the recipient's, evictor $\mathsf{RECLAIM\_KEY}$,
 deadline $T$) and its sibling, the landing leaf $L$, which the recipient
 owns (spec~9.6.3). Line~2 keeps the HTLC alive past a late preimage;
-lines 3 to 5 leave headroom, since a voucher that drains $P$ exactly is
-blocked by an amount-only top-up. Line~6 signs a hash-locked merge
-voucher that raises $L$ to the absolute level $X$ without advancing
-$P$'s $\sq$, so an older, lower voucher is a no-op. Lines 7 to 10 verify
-against the \emph{confirmed} tree before line~11 releases one preimage at
+lines 3 to 5 keep the level above the dust floor and rule out a later
+top-up of $P$, which the voucher would pay out. Line~6 signs a
+hash-locked merge voucher that lowers $P$ to the absolute level $Y$ and
+raises $L$ by the difference, so an older voucher is a no-op. Lines 7 to 10 verify
+against a \emph{final} tree state before line~11 releases one preimage at
 a time per pair; before it the operator has signed nothing it can lose.
 \fi
 }
@@ -484,7 +493,7 @@ a time per pair; before it the operator has signed nothing it can lose.
 \caption{SettleWindow \textendash\ operator, at the close of a window of a pair $(P, L)$}\label{alg:settle}
 \pseudocode[linenumbering,codesize=\scriptsize]{%
 \kw{before}\ T - \Dl - \varepsilon\text{:}\ \kw{for each}\ \text{pair that settled amounts in the window:} \\
-\pcind \text{raise } L \text{ to its settled level, either by redeeming the merge voucher } U \\
+\pcind \text{lower } P \text{ to its settled level, either by redeeming the merge voucher } U \\
 \pcind \text{that the operator signs itself,} \\
 \pcind \text{or by a transfer in } \Phi_{\tr{REWRITE}} \text{ (reclaim form), batched across recipients} \\
 \kw{hold}\ \text{every inbound HTLC with an outstanding merge voucher open} \\
@@ -494,16 +503,15 @@ a time per pair; before it the operator has signed nothing it can lose.
 \end{algorithm}%
 \iffullversion
 Line~1 is the operator's duty under rule~3 of spec~9.6.3: before
-$T - \Dl - \varepsilon$ it should raise $L$ to the level the recipient has settled in
-the window, so that the recipient's vouchers move only what is still in
-flight above it. The two ways of lines 2 to 4 are the voucher the operator signs
+$T - \Dl - \varepsilon$ it should lower $P$ to the settled level, so that
+the recipient's vouchers move only what is still in flight below it. The two ways of lines 2 to 4 are the voucher the operator signs
 for itself, which needs no one else, and the transfer of the reclaim form
 of the rewrite (spec~7.9 rule~8), which moves value from $P$ into the
 sibling that the same key owns and exits to and needs the operator's
 signature alone, so a cohort of recipients settles in one transaction
 without any of them signing. Pairs that received nothing cost nothing.
 The operator's promise is a SHOULD, because the recipient does not rely
-on it: if $L$ has not reached the settled level by $T - \Dl - \varepsilon$, the
+on it: if $P$ is still above the settled level at $T - \Dl - \varepsilon$, the
 recipient or its tower MUST redeem the latest voucher (\fn{Watch}). Lines 5 and 6
 are rule~4 and a MUST: until the reclaim confirms, the recipient can
 still redeem and publish the preimage, and an HTLC already failed back
@@ -513,10 +521,10 @@ holds for payments across a deadline, and how the operator learns which
 vouchers are outstanding.
 \else
 Lines 1 to 4 are rule~3 of spec~9.6.3: before $T - \Dl - \varepsilon$ the operator
-raises $L$ to the settled level, by a voucher it signs itself or by the
+lowers $P$ to the settled level, by a voucher it signs itself or by the
 reclaim-form transfer of $\Phi_{\tr{REWRITE}}$, which needs only its
 signature and settles a cohort of recipients in one transaction. The
-recipient does not rely on it: if $L$ is short by then, the recipient or
+recipient does not rely on it: if $P$ is still higher by then, the recipient or
 its tower must redeem (the one liveness duty). Lines 5 and 6 are rule~4:
 until the reclaim of $P$ confirms, an inbound HTLC with an outstanding
 voucher stays open.
@@ -530,21 +538,21 @@ voucher stays open.
 \pseudocode[linenumbering,codesize=\scriptsize]{%
 \kw{on every}\ \text{spend of the tree output:}\ \fn{Follow}\ \text{the paths and the bytes of } P \text{ and } L \\
 \kw{at}\ \text{height } T - \Dl - \varepsilon\text{ at the latest:} \\
-\pcind \kw{if}\ L.\amt < \text{the settled level (confirmed)}\text{:} \\
+\pcind \kw{if}\ P.\amt > \text{the settled level (confirmed)}\text{:} \\
 \pcind\pcind \text{build } \Phi_{\tr{CLAIM}} \text{ (merge form) from the latest } V \text{ and } \rho \text{, own fee input} \\
 \pcind\pcind \kw{broadcast};\ \text{if a conflicting spend confirms, rebuild as in } \fn{Exit} \\
-\kw{stop}\ \text{once } L.\amt \ge X \text{ or the reclaim of } P \text{ has confirmed}
+\kw{stop}\ \text{once } P.\amt \le Y \text{ or the reclaim of } P \text{ has confirmed}
 }
 \end{algorithm}%
 This is the one liveness duty of the recipient (spec~9.6.3 rule~3, which
 puts the check on the recipient \emph{or} a tower holding the voucher and
-preimage): once per window, at $T - \Dl - \varepsilon$ (line~2), confirm that $L$ holds
-at least the settled level and, if it does not, redeem the latest voucher
+preimage): once per window, at $T - \Dl - \varepsilon$ (line~2), confirm that $P$ holds
+at most the settled level and, if it holds more, redeem the latest voucher
 with the preimage. A tower can do it because the merge voucher moves
 value only into a leaf the recipient alone can exit and needs no signature
 beyond the voucher's (spec~7.5.4; design/towers.md); the tower holds no
 key of the recipient's. Line~1 is \fn{Follow}, with the leaf bytes, since a
-merge voucher binds $L$'s body; lines 3 to 5 are the redemption, within the
+redemption publishes both leaves; lines 3 to 5 are the redemption, within the
 bound $\Dl$ of spec~10.5. The spec gives no tower protocol (registration,
 payment, handing over a voucher) or incentive (design/towers.md).
 }

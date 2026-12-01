@@ -35,7 +35,7 @@ the input's own taptree, one commits output 0 with the residual amount,
 one constrains a payout to a key from the state. It does not absorb
 (3): the opcode ties amounts to the *input's* amount, not to
 script-computed sums, so one `OP_TX` read per constrained amount
-survives in the CCV tier. That is the CCV tier's shape: 1,716 B of
+survives in the CCV tier. That is the CCV tier's shape: 1,722 B of
 script for `EXIT_1` at dense D=16 against FULL's 2,101, no EC-ops
 dependency, `r` and `m` gone from the witness.
 
@@ -111,10 +111,10 @@ The measurement compiles `EXIT_1` and `JOIN_0` against CCV + MSU in
 
 | | FULL | CCV | CCV + MSU | issue's estimate |
 |---|---|---|---|---|
-| `EXIT_1` script, dense D=16 (B) | 2,101 | 1,716 | **252** | ≈ 300 |
+| `EXIT_1` script, dense D=16 (B) | 2,101 | 1,722 | **252** | ≈ 300 |
 | `EXIT_1` witness (B) | 902 | 838 | **225** | ≈ 830 |
-| `EXIT_1` sparse D=32 script | 5,147 | 4,762 | **252** | ≈ 300 |
-| `JOIN_0` script (B) | 1,841 (D, h=2) | 1,456 | **237** | — |
+| `EXIT_1` sparse D=32 script | 5,147 | 4,768 | **252** | ≈ 300 |
+| `JOIN_0` script (B) | 1,841 (D, h=2) | 1,462 | **237** | — |
 
 The script is now O(1) in D: 252 bytes at every depth and profile. The
 witness estimate above assumed the proof still carried D siblings; the
@@ -152,7 +152,7 @@ last section before "Reproducing"; the companion opcode is not.
 * **The gain is a constant factor, about 2x over CCV alone.** The proof
   must still be in the witness: MSU moves the *verification* work into
   consensus but the *data* (siblings, leaf, position) still travels.
-  252 + 225 vs CCV's 1,716 + 838 is a 6.8x script reduction but only a
+  252 + 225 vs CCV's 1,722 + 838 is a 6.8x script reduction but only a
   5.4x reduction in script plus witness (2,554 to 477 bytes), and the witness is irreducible below the
   information-theoretic floor.
 * **CISC vs RISC.** The tier matrix exists precisely to measure this:
@@ -171,17 +171,17 @@ to the FULL, MID and CCV tiers (MIN cannot): `CLAIM^m` and `CLAIM^hm` (7.5.4), t
 each of them against CCV + MSU in `0xC2` numerics
 (`tools/layertree_msu.py`: `merge_script_msu`, `reclaim_script_msu`,
 `rewrite_script_msu`), runs them in one taptree with the landing leaf's
-`EXIT_1` (`tools/test_msu.py`, 65 checks), and prices every transaction
+`EXIT_1` (`tools/test_msu.py`, 71 checks), and prices every transaction
 the design puts on chain.
 
 ### The scripts
 
 * **`CLAIM^hm` and `CLAIM^m`.** The rules are FULL's `merge_script`
   token for token up to the two new leaves: the voucher by the source's
-  owner over `tree_id`, both bodies and `X`, the target owned by the
-  source's exit key and carrying the same exit key, neither leaf at
-  `SEQ_FINAL`, the target not reclaimable, `d = X − target.amount ≥ 1`,
-  a residual of zero or at least `DUST_MIN`. Then the four leaves become
+  owner over `tree_id`, the source's body and its new amount `Y`, the
+  target owned by the source's exit key and carrying the same exit key,
+  neither leaf at `SEQ_FINAL`, the target not reclaimable,
+  `d = source.amount − Y ≥ 1`, and `Y` zero or at least `DUST_MIN`. Then the four leaves become
   40-byte nodes, the old and new pair nodes are hashed in script (one
   `OP_ADD` for the pair sum, the 0x01 byte that turns a 40-byte node
   into `hash || enc64(sum)`), and one MSU call folds both from height 1.
@@ -245,8 +245,8 @@ Scripts are measured at `D = 8`; none depends on `D` except through the
 
 | Script | CCV + MSU (B) | FULL (B) | Witness without the proof (B) |
 |---|---|---|---|
-| `CLAIM^hm` | 645 | 2,622 (D = 16) | 337: two leaves, flag 1, `X` 8, voucher 64, preimage 32 |
-| `CLAIM^m` | 634 | 2,611 (D = 16) | 305 |
+| `CLAIM^hm` | 635 | 2,605 (D = 16) | 337: two leaves, flag 1, `Y` 8, voucher 64, preimage 32 |
+| `CLAIM^m` | 624 | 2,594 (D = 16) | 305 |
 | `RECLAIM_1` | 218 | 2,131 (D = 16) | 180: leaf, signature |
 | `EXIT_1` (landing leaf) | 252 | 2,101 (D = 16) | 180 |
 | `REWRITE_1^x`, reclaim form | 995 | | 248 per pair transferring (amount-only elements), 349 per pair rolling, plus `sig_op` 64 |
@@ -278,8 +278,8 @@ pair rolls its pending leaf (after `T`), divided by the `2^(h−1)` pairs.
 
 | Transaction | `N = 2^16` | `N = 2^20` | `N = 2^32` | Formula (vB) |
 |---|---|---|---|---|
-| `CLAIM^hm` redemption | 626 | 666 | 786 | `ceil((1,862 + 40k) / 4)` |
-| `CLAIM^m` (the operator's unlocked `U`) | 615 | 655 | 775 | `ceil((1,819 + 40k) / 4)` |
+| `CLAIM^hm` redemption | 623 | 663 | 783 | `ceil((1,852 + 40k) / 4)` |
+| `CLAIM^m` (the operator's unlocked `U`) | 613 | 653 | 773 | `ceil((1,809 + 40k) / 4)` |
 | `RECLAIM_1` | 490 | 530 | 650 | `ceil((1,318 + 40k) / 4)` |
 | Landing leaf's `EXIT_1` | 541 | 581 | 701 | `381 + 10k` |
 | Settlement per pair, `h = 2` (2 pairs) | 966.0 | 1,006.0 | 1,126.0 | two transactions of 941 and 991 vB at `k = 16` |
@@ -305,7 +305,7 @@ transactions.
 What the numbers say:
 
 * **The unilateral paths are the cheap part.** A redemption under MSU
-  is 626 vB at 65,536 members against 1,136 vB for FULL's `CLAIM^hm` at
+  is 623 vB at 65,536 members against 1,132 vB for FULL's `CLAIM^hm` at
   `D = 16` under the same model, and grows 10 vB per doubling instead of
   32. `RECLAIM_1` and the landing leaf's exit are within 50 vB of each
   other.
@@ -316,9 +316,9 @@ What the numbers say:
   never the large term here; the per-position step is. FULL pays the
   same step (25,036 bytes at `h = 6`).
 * **R3 beats the unbatched settlement only at larger cohorts.** Without
-  R3 a window costs a pair one `CLAIM^m` and one `RECLAIM_1`: 1,105 vB at
-  `k = 16`. R3 at `h = 2` is 13% less (966), at `h = 4` 44% less,
-  at `h = 6` 51% less. Its other advantage, needing no signature from
+  R3 a window costs a pair one `CLAIM^m` and one `RECLAIM_1`: 1,103 vB at
+  `k = 16`. R3 at `h = 2` is 12% less (966), at `h = 4` 43% less,
+  at `h = 6` 50% less. Its other advantage, needing no signature from
   the recipient, is unchanged.
 * **Where the remaining bytes are.** The amount-only element (8 bytes in
   place of a republished 116-byte leaf, for a new element that differs
@@ -456,7 +456,7 @@ What the numbers say:
 ## Reproducing
 
 ```
-python3 tools/test_msu.py      # 222 checks: opcode units, quarantine, scripts, pending-leaf receive, UPDATE, JOIN_h, sweep, plain rewrite
+python3 tools/test_msu.py      # 244 checks: opcode units, quarantine, scripts, pending-leaf receive, UPDATE, JOIN_h, sweep, plain rewrite
 python3 tools/test_ccv.py      # the CCV tier (part 1), 798 checks
 ```
 

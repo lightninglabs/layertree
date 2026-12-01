@@ -157,11 +157,12 @@ FULL, MID and CCV) replaces steps (1) to (4) with a receive pair: a pending
 leaf $P$ that the operator owns, with the recipient's key as exit key and
 the reclaim key as evictor, and the recipient's own landing leaf $L$ as its
 sibling. For each payment the recipient draws the preimage and the operator
-signs a hash-locked merge voucher against $P$ whose target is $L$'s settled
-level plus the payment. The recipient checks it against the confirmed tree
+signs a hash-locked merge voucher that lowers $P$ to its settled level less
+the payment and gives the difference to $L$. The operator funds $P$ for the
+whole window first, since it must not raise $P$ once a voucher is out. The recipient checks it against a final tree state
 and only then releases the preimage, so the operator has signed nothing it
 can lose before the reveal and the recipient holds an enforceable claim
-after it. Before the pending leaf's deadline $T$ the operator raises $L$ to
+after it. Before the pending leaf's deadline $T$ the operator lowers $P$ to
 the settled level, by redeeming a voucher it signs itself or in one batch
 rewrite for every recipient of the window, which needs no recipient
 signature because it can only pay the recipient; if it does not, the
@@ -169,7 +170,7 @@ recipient's tower redeems the latest voucher with the preimage, holding no
 key of the recipient's. After $T$ the operator reclaims $P$, and only once
 the reclaim has confirmed does it fail an inbound HTLC whose voucher is
 outstanding. The recipient accepts a voucher only if $L$'s lease outlasts
-$T$ plus the confirmation bound, since evicting $L$ voids its vouchers.
+$T$ plus the confirmation bound, since with $L$ evicted its vouchers have no leaf to pay.
 
 \subsection{Fee Reserves and Break-Even Balances}\label{app:impl-fees}
 

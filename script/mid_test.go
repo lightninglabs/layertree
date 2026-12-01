@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
+	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 	"github.com/roasbeef/layertree/tree"
 )
@@ -520,4 +521,99 @@ func slicesEqualStr(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// TestC0MinimalDataAndPushData4 verifies that ModeC0 encodes 0x81 (-1) as
+// OP_1NEGATE (while ModeC2 keeps 0x01 0x81), that pushes > 65535 bytes emit
+// OP_PUSHDATA4, and that every push instruction in every 0xC0 golden script
+// (MID, MIN, CCV0 and C0 channel leaves) passes btcd/txscript's
+// ScriptVerifyMinimalData check.
+func TestC0MinimalDataAndPushData4(t *testing.T) {
+	c0Neg1 := MustAssemble([]Token{Data([]byte{0x81})}, ModeC0)
+	if !bytes.Equal(c0Neg1, []byte{txscript.OP_1NEGATE}) {
+		t.Fatalf("ModeC0 Data(0x81) = %x, want 4f (OP_1NEGATE)", c0Neg1)
+	}
+	c2Neg1 := MustAssemble([]Token{Data([]byte{0x81})}, ModeC2)
+	if !bytes.Equal(c2Neg1, []byte{0x01, 0x81}) {
+		t.Fatalf("ModeC2 Data(0x81) = %x, want 0181", c2Neg1)
+	}
+
+	big := bytes.Repeat([]byte{0xab}, 70_000)
+	bigAsm := MustAssemble([]Token{Data(big)}, ModeC2)
+	if len(bigAsm) != 5+len(big) || bigAsm[0] != txscript.OP_PUSHDATA4 {
+		t.Fatalf("70000-byte push header = %x (len %d), want OP_PUSHDATA4",
+			bigAsm[:5], len(bigAsm))
+	}
+	tok := txscript.MakeScriptTokenizer(0, bigAsm)
+	if !tok.Next() || !bytes.Equal(tok.Data(), big) || tok.Next() || tok.Err() != nil {
+		t.Fatalf("OP_PUSHDATA4 round-trip failed: err=%v", tok.Err())
+	}
+
+	dummyTx := wire.NewMsgTx(2)
+	dummyTx.AddTxIn(&wire.TxIn{})
+	runPush := func(rawPush []byte) error {
+		prog := append(append([]byte{}, rawPush...), txscript.OP_DROP, txscript.OP_1)
+		vm, err := txscript.NewEngine(
+			prog, dummyTx, 0, txscript.ScriptVerifyMinimalData, nil, nil, 0, nil,
+		)
+		if err != nil {
+			return err
+		}
+		return vm.Execute()
+	}
+	if err := runPush([]byte{0x01, 0x81}); err == nil {
+		t.Fatal("expected ScriptVerifyMinimalData to reject 0x01 0x81")
+	}
+	if err := runPush([]byte{txscript.OP_1NEGATE}); err != nil {
+		t.Fatalf("expected ScriptVerifyMinimalData to accept OP_1NEGATE: %v", err)
+	}
+
+	g, _ := midLoadGolden(t)
+	gc := loadGoldenChan(t)
+	checkScriptPushes := func(name, hexStr string) int {
+		raw, err := hex.DecodeString(hexStr)
+		if err != nil {
+			t.Fatalf("%s: bad hex: %v", name, err)
+		}
+		tk := txscript.MakeScriptTokenizer(0, raw)
+		prev := int32(0)
+		pushes := 0
+		for tk.Next() {
+			op := tk.Opcode()
+			end := tk.ByteIndex()
+			if op <= txscript.OP_16 && op != txscript.OP_RESERVED {
+				if err := runPush(raw[prev:end]); err != nil {
+					t.Fatalf("%s offset %d: non-minimal push %x: %v",
+						name, prev, raw[prev:end], err)
+				}
+				pushes++
+			}
+			prev = end
+		}
+		if err := tk.Err(); err != nil {
+			t.Fatalf("%s: tokenize: %v", name, err)
+		}
+		return pushes
+	}
+
+	var scriptsChecked, pushesChecked int
+	for k, entry := range g.Scripts {
+		if entry.LeafVersion != 0xc0 {
+			continue
+		}
+		pushesChecked += checkScriptPushes(k, entry.Hex)
+		scriptsChecked++
+	}
+	for k, entry := range gc.Scripts {
+		if entry.LeafVersion != 0xc0 {
+			continue
+		}
+		pushesChecked += checkScriptPushes("chan/"+k, entry.Hex)
+		scriptsChecked++
+	}
+	if scriptsChecked < 50 || pushesChecked < 1000 {
+		t.Fatalf("checked only %d 0xC0 scripts (%d pushes)", scriptsChecked, pushesChecked)
+	}
+	t.Logf("verified %d push instructions across %d 0xC0 golden scripts with ScriptVerifyMinimalData",
+		pushesChecked, scriptsChecked)
 }

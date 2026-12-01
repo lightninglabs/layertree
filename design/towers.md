@@ -104,12 +104,12 @@ matters for a settle-first credit leaf, whose vouchers have no deadline,
 but it would for any voucher that has one.
 
 The merge claim of `design/pending-receive.md` (R2, spec 7.5.4) removes the need.
-Its voucher raises the source's sibling, a leaf the recipient owns, to a
-target, so it can move value only into a leaf the recipient alone can
+Its voucher lowers the source to a stated amount and gives the
+difference to its sibling, a leaf the recipient owns, so it can move value only into a leaf the recipient alone can
 exit, needs no consent from anyone, and a tower can redeem it. That is
 the delegation the pending-leaf receive depends on: before each window's
-deadline the tower checks that the operator has raised the recipient's
-landing leaf by the settled total, and if not, redeems the latest
+deadline the tower checks that the operator has lowered the pending leaf
+by the settled total, and if not, redeems the latest
 hash-locked merge voucher with the preimage the recipient handed it. The tower holds no key of the
 recipient's.
 

@@ -105,18 +105,19 @@ from a credit leaf in one way: it is marked **reclaimable**, so that after
 its deadline the operator can take it back without paying the exit key.
 
 `L` is the recipient's own leaf, owned and exited by the recipient. That
-is deliberate. Every voucher below binds `L`'s body, so whoever can remove
-`L` can void them, and the recipient is the only party that can exit a
-leaf it owns. The operator can still evict `L` after its lease, which
-would void the vouchers the same way, so `L`'s lease must run well past
-every deadline the recipient relies on (*One receive*, step 3). An
-operator-owned `L`, the credit leaf of 10.3, would not do: the operator
-could exit it with its own signature, pay the recipient what `L` already
-held, and reclaim the payment in flight at the deadline.
+is deliberate. A voucher can be redeemed only while a leaf that meets
+R2's conditions is `P`'s sibling, so whoever can remove `L` can block
+every voucher, and the recipient is the only party that can exit a leaf
+it owns. The operator can still evict `L` after its lease, which would
+block them the same way, so `L`'s lease must run well past every deadline
+the recipient relies on (*One receive*, step 3). An operator-owned `L`,
+the credit leaf of 10.3, would not do: the operator could exit it with
+its own signature, pay the recipient what `L` already held, and reclaim
+the payment in flight at the deadline.
 
 A recipient that wants payments in flight across a deadline holds two
-pairs with staggered deadlines. Each pair has its own `L`, so the two
-voucher chains never target the same leaf (see *Concurrency*). A
+pairs with staggered deadlines. Each pair has its own `P`, so the two
+voucher chains never draw on the same leaf (see *Concurrency*). A
 recipient with one pair settles first, as in `design/receive.md`, for an
 invoice that arrives too close to its deadline, and while the pair is
 being rolled.
@@ -151,28 +152,31 @@ numerics cannot isolate a bit of a field, while every tier compares a
 
 ### R2. Merge claim into the sibling (`CLAIM^m`, `CLAIM^hm`)
 
-A carve whose second step raises the source's sibling instead of filling
-an empty position, to a stated level. The voucher message is
+A carve that lowers the source to a stated level and gives the
+difference to the source's sibling instead of filling an empty position.
+The voucher message is
 
 ```
-H_voucher_m( tree_id || body(source) || body(target) || X )
+H_voucher_m( tree_id || body(source) || le64(Y) )
 ```
 
 with a payment hash appended in the hash-locked form, as 7.5.1 does. The
-script requires that the target
+script requires that the source holds more than `Y`, that `Y` is zero or
+at least `DUST_MIN`, that the source is not at `SEQ_FINAL`, and that the
+target
 
 * is the leaf at the source's sibling position,
 * is owned by the source's exit key (`target.owner_key = source.exit_key`)
   and has the same exit key,
-* is not reclaimable, not at `SEQ_FINAL`, and holds less than `X`.
+* is not reclaimable and not at `SEQ_FINAL`.
 
-It raises the target to exactly `X`, lowers the source by the same `d = X
-− target.amount`, leaves the source's residual at zero or at least
-`DUST_MIN` (7.5 rule 6), and does not advance the source's `seq`. No
-consent is needed from anyone but the voucher's signer.
+It lowers the source to exactly `Y` (`E_0` when `Y = 0`), raises the
+target by the same `d = source.amount − Y`, and advances neither `seq`.
+No consent is needed from anyone but the voucher's signer. The message
+names neither the target's body nor its amount.
 
-Each condition closes a specific path for the operator, and the target
-form makes replay harmless.
+Each condition closes a specific path for the operator, and keeping the
+record in the source makes replay harmless.
 
 * **Only into the recipient's own leaf.** Without the owner condition the
   operator could graft a leaf of its own with the recipient's exit key,
@@ -181,50 +185,74 @@ form makes replay harmless.
   merge into is one the recipient can exit alone.
 * **Only into the sibling.** Without the position condition the operator
   could still graft a recipient-owned leaf elsewhere and merge into it
-  just enough of `P` that the recipient's voucher underflows, then reclaim
-  the rest: the recipient would have been paid the part the operator
+  just enough of `P` that the recipient's voucher moves nothing, then
+  reclaim the rest: the recipient would have been paid the part the operator
   chose to move and not the payment in flight. The sibling is `L`, which
   only the recipient can remove before its lease.
 * **Never voids anything.** The source's body does not change, so every
   outstanding voucher against it stays valid, and an operator that merges
   a voucher it signed itself has only paid the recipient.
-* **Replay is harmless.** Once the target holds `X` the voucher moves
-  nothing (`d` must be positive). An older, smaller voucher is a no-op
-  after a larger one, and redeeming the larger after the smaller moves
-  only the difference.
+* **Replay is harmless.** Once the source holds `Y` or less the voucher
+  moves nothing (`d` must be positive). A voucher with a higher level is a
+  no-op after one with a lower level, and redeeming the lower after the
+  higher moves only the difference. Nothing that happens to the target
+  can bring a spent voucher back.
 * **No empty position, and one path.** A partial carve needs an empty
   position, whose supply the operator controls (9.6, 10.1). A merge
   lands on the sibling, and the two steps share every level above the
-  pair: about 615 vbytes for a redemption under CCV and the Merkle-sum
-  opcode at 65,536 members (1,136 in the FULL tier at `D = 16` for a
+  pair: about 623 vbytes for a redemption under CCV and the Merkle-sum
+  opcode at 65,536 members (1,132 in the FULL tier at `D = 16` for a
   `CLAIM^hm`, measured, `design/native-opcodes.md`), against 1,636 for a
   FULL two-path `CLAIM^x`.
 
-The target binds `L`'s body, so a change to `L` other than its amount
-voids the vouchers against it. The recipient's own carve or exit of `L`
-does that; a recipient relying on outstanding pending vouchers should
-leave `L` alone until they settle, or ask for them to be reissued. An
-amount-only top-up of `L` changes nothing and moves `L` toward every
-target. The converse needs a rule, as 9.6 has for vouchers: a decrease of
-`L` that leaves its body unchanged would let a merge voucher whose target
-was already reached move value again, so the operator MUST advance `L`'s
-`seq` in any decrease it co-signs. Every such decrease needs the
-recipient's signature as `L`'s owner, so skipping the advance takes both
-parties, and only the operator loses by it.
+The vouchers do not bind `L`, so the recipient may spend from it, carve
+it or renew its lease while vouchers are outstanding, as long as a leaf
+that meets R2's conditions is there when it redeems. Emptying `L`'s slot
+blocks redemption until one is.
+
+What a voucher pays depends on the source's amount, so the operator needs
+a rule of its own, the floor rule of 9.5: once it has signed a level for a
+body, it must not raise, move or bring back that body, and once it has
+signed a raise of a body, it must not sign a level for it. It must also
+not give `P`'s owner key and nonce to another new leaf, or sign both a
+merge voucher over `P` and a carve voucher whose claim leaf has them. A
+body that a carve leaves behind cannot have merge vouchers either.
+Everything the rules cover takes the operator's signature, and only the operator
+loses by breaking it. The rule has a cost, since the operator cannot add
+to `P` alone while a voucher is outstanding. It funds `P` for the whole
+window before the first voucher. When a payment does not fit, it can
+write a new body for `P` with the recipient's signature (`UPDATE^x`),
+signing and handing over replacement vouchers first, or use another pair, or settle
+first.
+
+A write of `P` that both parties sign needs a pause as well. Until its
+outcome is final, `P` could end up at either amount or under either body,
+and no level is right for both. If the operator computes a level from the
+lower amount, the voucher can be redeemed at the higher one. If `R`
+releases a payment on the old body, it loses the payment when the write
+confirms. So no payment is signed or released on the pair from the
+signatures until the outcome is final, and the write is signed only over
+a final state of `P` (9.5, *Quiet period*; `formal/tla/FloorRule.tla`).
+`QuietPeriod` in `txn/quiet.go` refuses `O`'s new vouchers and `R`'s
+releases until then, but leaves the last condition to each party.
+The write that creates `P` needs the same wait: if a reorganisation
+removed `P` after the preimage was out, `V_k` would have no source. The
+model starts after that point and does not cover it.
+Other pairs are not affected.
 
 R2 is useful without R1. A settle-first credit leaf whose sibling is a
 recipient-owned leaf can take its vouchers as merges: no empty position,
 the cheaper sibling-pair redemption, and vouchers a tower can redeem
-with no key of the recipient's. It does add a deadline the settle-first
-voucher lacks: the vouchers bind `L`'s body, so the operator's eviction
-of `L` after its lease, which pays `R` only what `L` already holds, voids
-them and leaves the credit in the operator-owned source, where every
-path out still pays `R` but only the operator can start one. `R` MUST
-therefore redeem, or have `L` renewed, before `L`'s lease. A `NUMS`
-evictor on `L` would remove the deadline, but `R` can carve from its own
-`L`, and every carve would inherit the `NUMS` evictor (7.5 rule 5),
-which is 10.8's unsweepable-leaf problem; a long lease is the better
-trade.
+with no key of the recipient's. Topping up such a credit leaf then needs
+the same cooperation as `P`. It also adds a deadline the settle-first
+voucher lacks. The operator's eviction of `L` after its lease, which pays
+`R` only what `L` already holds, leaves no target, and the credit stays
+in the operator-owned source, where every path out still pays `R` but
+only the operator can start one. `R` MUST therefore redeem, or have `L`
+renewed, before `L`'s lease. A `NUMS` evictor on `L` would remove the
+deadline, but `R` can carve from its own `L`, and every carve would
+inherit the `NUMS` evictor (7.5 rule 5), which is 10.8's unsweepable-leaf
+problem; a long lease is the better trade.
 
 ### R3. Batched transfer (optional)
 
@@ -234,7 +262,7 @@ rises by the same
 amount, both amount-only, needs `sig_op` and nothing else. It is R2's
 second step without a voucher, and it moves value only toward the
 recipient for the same reasons. Without R3 every window's settlement is a
-merge claim and a reclaim, about 1,105 vbytes a pair under CCV and the
+merge claim and a reclaim, about 1,103 vbytes a pair under CCV and the
 Merkle-sum opcode; with it a cohort of 32 pairs settles in two rewrites
 at about 547 vbytes a pair (*Cost*).
 
@@ -245,13 +273,14 @@ in `m`, and none needs an opcode outside its tier's set.
 ## The flows
 
 Write `R` for the recipient, `O` for the operator, `(P, L)` for a pair,
-`L₀` for `L`'s amount at the start of the window and `S` for what `R` has
-settled into this pair in the window so far. The instruments are:
+`P₀` for `P`'s amount when the window was funded and `S` for what `R` has
+settled into this pair in the window so far. `P₀ − S` is the **settled
+level**. The instruments are:
 
-* `V_k`, a **hash-locked merge voucher** against `P` with target `X_k =
-  L₀ + S + a_k` under `H_k`, signed by `O` as `P`'s owner, where `a_k` is
+* `V_k`, a **hash-locked merge voucher** against `P` with level `Y_k =
+  P₀ − S − a_k` under `H_k`, signed by `O` as `P`'s owner, where `a_k` is
   the payment in flight.
-* `U`, an **unlocked merge voucher** against `P` with target `L₀ + S`,
+* `U`, an **unlocked merge voucher** against `P` with level `P₀ − S`,
   which `O` may sign for itself at any time. It is what `O` redeems to
   settle a window without R3.
 
@@ -260,52 +289,51 @@ settled into this pair in the window so far. The instruments are:
 1. `R` draws a preimage, puts `H_k` in an invoice, and the payer's HTLC
    reaches `O`, the last hop, with expiry `E`.
 2. `O` checks that `P`'s deadline `T` satisfies the timing rule below and
-   that `P` holds at least `S + a_k + DUST_MIN`, topping `P` up by an
-   amount-only increase if not (operator alone, 7.9 rule 3; neither `P`'s
-   vouchers nor `R`'s targets bind its amount). The headroom is not
-   optional. A voucher that drains `P` exactly leaves a zero residual,
-   which 7.5 rule 6 allows, but the operator could then top `P` up by one
-   satoshi, leaving a residual below `DUST_MIN` that rule 6 rejects, and
-   reclaim at `T` the payment the voucher can no longer move. A residual
-   of at least `DUST_MIN` stays so under any top-up, and merges into `L`
-   do not change it.
-3. `O` signs `V_k` and sends it. `R` checks it against the confirmed
-   tree: `P` is reclaimable and is `L`'s sibling, `L` is `R`'s own and
-   not reclaimable, `X_k` is `L₀ + S + a_k`, `P`'s confirmed amount exceeds
-   `X_k − L.amount` by at least `DUST_MIN` (9.6's "its amount covers the
-   voucher"), `T` leaves the redemption time *Timing* asks for, and `L`'s
-   lease runs past `T + Delta(q)`.
+   that `Y_k = P₀ − S − a_k` is zero or at least `DUST_MIN`. If it is
+   not, the payment does not fit this window. `O` cannot make room by
+   itself, because the floor rule forbids a top-up of `P` once a level is
+   signed (*R2*).
+3. `O` records the level durably, signs `V_k` and sends it. `R` checks it
+   against a tree state it treats as final: `P` is reclaimable and is
+   `L`'s sibling,
+   `L` is `R`'s own and not reclaimable, neither leaf is at `SEQ_FINAL`,
+   the voucher signs `P`'s body as it stands, `Y_k` is zero or at least
+   `DUST_MIN` and no more than the lower of `P₀ − S` and `P`'s confirmed
+   amount, less `a_k`, `T` leaves the redemption time *Timing* asks for,
+   and `L`'s lease runs past `T + Delta(q)`.
 4. `R` releases the preimage and hands `V_k` and the preimage to its
    tower.
 5. `O` settles the inbound HTLC. Nothing reaches the chain.
 
 From step 3, `R` can redeem `V_k` on-chain with the preimage it drew and
-raise `L` to `X_k`, and the operator cannot stop it before `T`. Carving
-`P` by voucher needs `R`'s exit key (`CLAIM^x`), as do `UPDATE^x` and
-`REWRITE_h^x`; `EXIT^=` and eviction pay `P` to `R`; a merge can only
-raise `L`; a top-up only makes room; and `L` can be removed before its
-lease only by `R`. Before step 4 the operator has signed nothing it can
+lower `P` to `Y_k`, with the difference going to `L`, and the operator
+cannot stop it before `T`. Carving `P` by voucher needs `R`'s exit key
+(`CLAIM^x`), as do `UPDATE^x` and `REWRITE_h^x`; `EXIT^=` and eviction pay
+`P` to `R`; a merge can only move value from `P` to `L`; a top-up, which
+the floor rule forbids the operator, would only pay `R` more; and `L` can
+be removed before its lease only by `R`. Before step 4 the operator has signed nothing it can
 lose: `V_k` needs a preimage only `R` has, and publishing it on-chain
 hands it to `O`.
 
 ### Window close
 
-Before `T − G_claim − ε`, `O` raises `L` to `L₀ + S`, either by redeeming `U`
+Before `T − G_claim − ε`, `O` lowers `P` to `P₀ − S`, either by redeeming `U`
 or, under R3, in one rewrite across every recipient settling that window.
-`R`'s vouchers stay valid but now move only what is still in flight above
-the new level. After `T`, `O` reclaims `P` under R1, replacing it with
+`R`'s vouchers stay valid but now move only what is still in flight below
+the settled level. After `T`, `O` reclaims `P` under R1, replacing it with
 the pending leaf for a later window in the same rewrite, and takes back
-the unspent funding. `O` MUST keep any HTLC whose voucher is outstanding
+the unspent funding. The new pending leaf has a later deadline, so its
+body is new and no earlier voucher applies to it. `O` MUST keep any HTLC whose voucher is outstanding
 open until its reclaim of `P` has confirmed, and only then fail it
 upstream: until then `R` can still redeem the voucher and publish the
 preimage, and an HTLC already failed back would leave `O` paying for a
 payment it never received. This is 9.6.2 rule 3's ordering.
 
-`R` or its tower checks one thing per window: that `L` holds at least
-`L₀ + S`, confirmed, by `T − G_claim − ε`. If not, it redeems the latest
-`V_k` with the preimage, raising `L` to `X_k`. That is the whole of the
-recipient's liveness requirement, and the tower needs nothing from `R`
-to meet it.
+`R` or its tower checks one thing per window: that `P` holds at most
+`P₀ − S`, confirmed, by `T − G_claim − ε`. If it holds more, it redeems
+the latest `V_k` with the preimage, lowering `P` to `Y_k`. That is the
+whole of the recipient's liveness requirement, and the tower needs
+nothing from `R` to meet it.
 
 ### When something goes wrong
 
@@ -313,41 +341,42 @@ to meet it.
 |---|---|---|
 | `R` withholds the preimage and does nothing | `O` reclaims `P` after `T`, and once the reclaim confirms, fails the HTLC before `E` | nobody; the payer is refunded |
 | `R` withholds, then redeems `V_k` late | the redemption publishes the preimage; `O` still holds the HTLC and settles it, which *Timing* guarantees happens before `E` | nobody |
-| `O` settles and never raises `L` | the tower redeems `V_k` before `T` | nobody; the tower pays the redemption fee |
+| `O` settles the HTLC and never lowers `P` | the tower redeems `V_k` before `T` | nobody; the tower pays the redemption fee |
 | `O` vanishes | as above; `R` then exits `L` itself, since it owns it | nobody |
-| `O` tries to void `V_k` before `T` | every change to `P` but a merge, a top-up or a payout to `R` needs `R`'s exit key, and only `R` can remove `L` before its lease | no path exists |
-| `O` evicts `L` after its lease | `L` is paid to `R` in full, and `V_k` is void | `R`, if it accepted a voucher whose `T + Delta(q)` passed `L`'s lease; step 3 forbids it |
+| `O` tries to void `V_k` before `T` | before `T`, every change to `P` but a merge, a top-up or a payout to `R` needs `R`'s exit key, and only `R` can remove `L` before its lease | no path exists |
+| `O` evicts `L` after its lease | `L` is paid to `R` in full, and `V_k` has no target | `R`, if it accepted a voucher whose `T + Delta(q)` passed `L`'s lease; step 3 forbids it |
 | `O` grafts another leaf and merges into it | R2 merges only into the sibling, owned by `R` | no path exists |
-| `O` tops `P` up by one satoshi | `V_k`'s residual was at least `DUST_MIN` (step 2) and stays so | no path exists |
-| `O` redeems an older, smaller voucher | `L` rises to the older target; `V_k` still raises it the rest of the way | nobody |
-| `R` redeems `V_k` after `L` reached `X_k` | the merge would move nothing and fails | no path exists |
-| `R` releases two preimages on one pair before a combined voucher | each voucher covers the settled total plus its own payment, so redeeming one leaves the other short | `R`; see *Concurrency* |
+| `O` tops `P` up after signing a voucher | `V_k` still lowers `P` to `Y_k`, so it pays the top-up too | `O`, which the floor rule stops from signing the top-up |
+| `O` redeems an older voucher with a higher level | `P` falls to the older level; `V_k` still lowers it the rest of the way | nobody |
+| `R` redeems `V_k` after `P` reached `Y_k` | the merge would move nothing and fails | no path exists |
+| `R` spends from `L`, or drains it and puts its old body back, and redeems `V_k` again | `P` already holds `Y_k` or less, and nothing done to `L` changes that | no path exists |
+| `R` releases two preimages on one pair before a combined voucher | each level covers the settled total plus its own payment, so redeeming both lowers `P` only to the lower of the two | `R`; see *Concurrency* |
 
 ### Concurrency
 
-Targets are absolute levels of one leaf, so the voucher chain of a pair
+Levels are absolute amounts of one leaf, so the voucher chain of a pair
 is sequential. A recipient releases one preimage at a time per pair: a
 second payment may arrive while the first is in flight, with a voucher
-targeting `L₀ + S + a_{k+1}` that excludes the unsettled `a_k`, since
+for the level `P₀ − S − a_{k+1}` that excludes the unsettled `a_k`, since
 including it would hand `R` that payment without its preimage. Once `R`
-reveals either, `O` reissues the other on top of the new settled total,
-and `R` reveals it only then. The cost is a round trip per payment, not
-a transaction. A recipient that needs real parallelism, or coverage
-across its deadline, holds more pairs; each pair's chain is independent
-because each targets its own `L`.
+reveals either, `O` reissues the other below the new settled level, and
+`R` reveals it only then. The cost is a round trip per payment, not a
+transaction. A recipient that needs real parallelism, or coverage across
+its deadline, holds more pairs; each pair's chain is independent because
+each draws on its own `P`.
 
 ### One voucher, many payments
 
-Vouchers are cumulative with absolute targets, so a recipient keeps one.
-Say `L` holds 10,000 sat at the start of a window. A 1,000 sat payment
-arrives: `O` signs `V_1`, "raise `L` to 11,000", under `H_1`, and `R`
-reveals. A 2,000 sat payment follows: `O` signs `V_2`, "raise `L` to
-13,000", under `H_2`, and once `R` reveals `H_2`'s preimage `V_2` covers
-both payments. `R` can drop `V_1`. Had the second payment failed, `V_2`
-would be useless without its preimage, but `V_1` would still raise `L`
-to 11,000, because nothing changed `P`'s body. Redeeming `V_1` after
-`V_2` moves nothing. Every payment in the window is off-chain, and the
-chain sees the window's total once.
+Vouchers are cumulative and name absolute levels, so a recipient keeps
+one. Say `P` was funded with 100,000 sat. A 1,000 sat payment arrives:
+`O` signs `V_1`, "lower `P` to 99,000", under `H_1`, and `R` reveals. A
+2,000 sat payment follows: `O` signs `V_2`, "lower `P` to 97,000", under
+`H_2`, and once `R` reveals `H_2`'s preimage `V_2` covers both payments.
+`R` can drop `V_1`. Had the second payment failed, `V_2` would be useless
+without its preimage, but `V_1` would still lower `P` to 99,000, because
+nothing changed `P`'s body. Redeeming `V_1` after `V_2` moves nothing.
+Every payment in the window is off-chain, and the chain sees the window's
+total once.
 
 ### Settling a window: three ways
 
@@ -452,7 +481,7 @@ transfer of the settled total into `L` and one roll of `P`.
 
 | Per active pair per window | vB |
 |---|---|
-| Without R3: one `CLAIM^m` and one `RECLAIM_1` | 1,105 |
+| Without R3: one `CLAIM^m` and one `RECLAIM_1` | 1,103 |
 | R3 batch of 4 positions (2 pairs) | 966 |
 | R3 batch of 16 positions (8 pairs) | 624 |
 | R3 batch of 64 positions (32 pairs) | 547 |
@@ -468,13 +497,13 @@ receiving many payments a day pays what a wallet receiving one does.
 
 | Single transaction | vB |
 |---|---|
-| A recipient redeems its voucher on-chain (`CLAIM^hm`) | 626 |
-| The operator redeems a settlement voucher (`CLAIM^m`) | 615 |
+| A recipient redeems its voucher on-chain (`CLAIM^hm`) | 623 |
+| The operator redeems a settlement voucher (`CLAIM^m`) | 613 |
 | The operator reclaims an expired pending leaf (`RECLAIM_1`) | 490 |
 | The recipient exits its landing leaf (`EXIT_1`) | 541 |
 
 In the FULL tier, built only from existing proposals, each of these is
-roughly twice as large (a `CLAIM^hm` is about 1,136 vB at `D = 16`), and
+roughly twice as large (a `CLAIM^hm` is about 1,132 vB at `D = 16`), and
 the reclaim-form rewrite publishes about 391 bytes of script per position
 at `h = 6`.
 
@@ -485,8 +514,8 @@ at `h = 6`.
 | On-chain bytes per window | 0 | about 547 vB per pair in a 64-position batch (twice that for two pairs covering every deadline) | 0 |
 | Recipient liveness | none | a check per window, delegable to a tower that holds no key | a tower for stale states, always |
 | Final-hop expiry | any | at least `W` plus three confirmation times | at least C.4.4's budget, about 220 blocks |
-| Operator capital | what it has vouched for | the window's expected receipts, reclaimed at the deadline | the channel's inbound capacity |
-| Unilateral settlement | a merge claim with R2, about 615 vB | `CLAIM^hm`, about 626 vB | `EXIT` (541 vB) plus the update chain, about 1,200 vB over about 146 blocks |
+| Operator capital | what it has vouched for | the most the window may receive, funded up front, with the rest reclaimed at the deadline | the channel's inbound capacity |
+| Unilateral settlement | a merge claim with R2, about 613 vB | `CLAIM^hm`, about 623 vB | `EXIT` (541 vB) plus the update chain, about 1,200 vB over about 146 blocks |
 | Rule changes | none (R2 for the cheaper redemption) | R1 and R2; R3 for a non-interactive batch | none |
 | Spends | no; receive only | no; receive only | yes |
 
@@ -518,27 +547,35 @@ behind (spec 8.9).
   atomic receive. Its first payment can settle first while the pair is
   written.
 * **Operator capital.** The operator funds each pending leaf with the
-  window's expected receipts, locked until the deadline. Unlike surplus
+  most it may receive in the window, locked until the deadline, because it
+  cannot top the leaf up once a voucher is out (*R2*). Unlike surplus
   in a credit leaf (`design/audit/channels.md`, B3) it comes back, which
   is the point of R1.
 
 ## Formal and test obligations
 
 The Lean model takes authorisation as an opaque proposition, so R2
-changes only what `Claim` writes: a merge is a step whose second node is
-an amount-only increase of the source's sibling, and its soundness is
-`claim_sound` with that step replaced. Its distinctive property needs a
-statement of its own: no sequence of merges moves more into the target
-than the largest target signed, which is what makes replay harmless. R1
-needs a statement that a reclaim removes only a reclaimable leaf
-past its deadline and leaves every other position alone, and a trace
-invariant that no other leaf's value reaches the operator without
-its exit key. R3 is `rewrite_sound` with a different authorisation
-predicate. The test obligations follow the cases table: a negative for
-every row whose outcome is "no path exists", the smaller-voucher row as a
-positive, and the timing rule, including the reclaim-before-fail order,
-exercised block by block on `tools/test_chan.py`'s chain model, as
-9.6.2's deadlines are.
+changes only what `Claim` writes: a merge is a step that lowers one leaf
+and raises its sibling by the same amount. Four results in `Receive.lean`
+say what keeping the record in the source gives. `merge_source_monotone`
+says a merge only lowers its source, and `merge_stale_rejected` that a
+level at or above the source's amount moves nothing.
+`merge_spent_stays_spent` says a spent voucher stays spent while the
+source does not rise, and `merge_target_free` that a merge the rules
+allow stays allowed for any target that meets R2's conditions.
+`mergeLevel_exact` and `mergeStep_negative_zero_drains` in `Script.lean`
+tie the level to the bytes the `0xC0` scripts check, and
+`tools/test_guards.py` runs the attack on a script with the check taken
+out. `formal/tla/MergeReplay.tla` compares this design with the earlier
+ones against a dishonest recipient and a dishonest operator.
+R1 needs a statement that a reclaim removes only a reclaimable leaf past
+its deadline and leaves every other position alone, and a trace invariant
+that no other leaf's value reaches the operator without its exit key. R3
+is `rewrite_sound` with a different authorisation predicate. The test
+obligations follow the cases table: a negative for every row whose
+outcome is "no path exists", the older-voucher row as a positive, and the
+timing rule, including the reclaim-before-fail order, exercised block by
+block on `tools/test_chan.py`'s chain model, as 9.6.2's deadlines are.
 
 ## Review
 
@@ -555,16 +592,29 @@ reclaim-before-fail ordering of *Window close* and the two-sided
 contention note of *Timing*. A second pass over the fixes found one more:
 exact-fit funding of `P` let a one-satoshi top-up push the voucher's
 residual under `DUST_MIN` and block it until the reclaim, closed by the
-`DUST_MIN` headroom of step 2 and the recipient's check in step 3; and it
-noted that merge vouchers give a settle-first credit leaf the deadline of
-`L`'s lease (*R2*).
+`DUST_MIN` headroom rule; and it noted that merge vouchers give a
+settle-first credit leaf the deadline of `L`'s lease (*R2*).
+
+A third pass found that the level was recorded in the wrong leaf. Until
+then a voucher named the target's body and the amount to raise it to. The
+recipient owns the target, so it could redeem, carve the target down,
+drain it back into its own slot under its old body at a lower amount, and
+redeem the same signature again, with no signature from the operator. On
+compiled FULL, MID and CCV scripts a voucher for 50,000 sat paid out
+110,000. Lowering the target before the first redemption also
+overpaid. Rules about the writes the operator co-signs cannot stop this,
+because it co-signs none of these. The level now belongs to the source,
+whose amount rises only by a write the operator co-signs or, in a slot
+the source has left, by a carve of the carver's own value. An absolute
+level on the source also removes the one-satoshi block, so the headroom
+rule went with it.
 
 ## Recommendation
 
-Build R2 first. It is small, a different second step and a target
-compare, and it improves the settle-first design on its own: no empty
-position, a cheaper sibling-pair redemption, and vouchers a tower can
-redeem without the recipient's key. Then decide R1 against the cost
+Build R2 first. It is small, a different second step and a compare
+against the source's amount, and it improves the settle-first design on
+its own: no empty position, a cheaper sibling-pair redemption, and
+vouchers a tower can redeem without the recipient's key. Then decide R1 against the cost
 table. It is the one change that gives the operator a new power, a
 reclaim, and it is what turns a voucher into an HTLC. R3 is an
 optimisation, worth its script once a deployment settles more than a few

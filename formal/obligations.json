@@ -1,0 +1,471 @@
+[
+  {
+    "gap": "The tapscript bytecode",
+    "rule": "Each compiled script performs the checks section 7 states.",
+    "enforced_by": [
+      "tooling"
+    ],
+    "harmed": [
+      "member",
+      "operator"
+    ],
+    "evidence": [
+      "python:tools/test_scripts.py",
+      "python:tools/test_mid.py",
+      "python:tools/test_min.py",
+      "python:tools/test_ccv.py",
+      "python:tools/test_guards.py",
+      "python:tools/test_conformance.py",
+      "go:TestFullScriptsMatchGolden",
+      "go:TestNegativeZeroIsANumber"
+    ],
+    "accepted_risk": "No proof links the bytecode to the model. The suites run on one simulator, checked against btcd only where btcd has the opcode. A bug shared by a generator and the simulator could go unnoticed. A verified interpreter is a separate project."
+  },
+  {
+    "gap": "Signatures, keys, lock times",
+    "rule": "Each script asks for the signatures and lock times section 7 states.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "member",
+      "operator"
+    ],
+    "evidence": [
+      "python:tools/test_scripts.py::test_audit_negatives",
+      "python:tools/test_mid.py",
+      "python:tools/test_ccv.py::test_audit_negatives_ccv"
+    ]
+  },
+  {
+    "gap": "Transaction structure beyond amounts",
+    "rule": "Payouts go to P2TR(exit_key), and output 0 commits to the new root.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "member",
+      "operator"
+    ],
+    "evidence": [
+      "lean:ExitK.pays_exit_key",
+      "lean:ccv_input_binds",
+      "python:tools/test_scripts.py",
+      "go:TestBuiltSpendsAreConsensusValid",
+      "go:TestMoneyTotals"
+    ]
+  },
+  {
+    "gap": "Concurrency, mempool, reorganisations, timing",
+    "rule": "Exits, settlements and tower rebuilds confirm before their deadlines.",
+    "enforced_by": [
+      "member",
+      "channel party",
+      "tower"
+    ],
+    "harmed": [
+      "member",
+      "channel party"
+    ],
+    "evidence": [
+      "p:tcTimeSafe",
+      "p:failTimeNoFinalCheck",
+      "p:tcTowerSafe",
+      "p:failTowerOneStep",
+      "p:tcPinSafe",
+      "p:failPinBetaZero",
+      "p:tcSighashSafe",
+      "p:tcAnchorSafe",
+      "python:tools/test_chan.py::test_deadlines"
+    ],
+    "accepted_risk": "The deadlines hold only under the contention bound [C]. The P models are small, sample schedules rather than cover them all, and do not model reorganisations. No node running the opcodes has measured the limits."
+  },
+  {
+    "gap": "Uniqueness of `(owner_key, nonce)` (5.2)",
+    "rule": "No two leaves in a tree share the pair.",
+    "enforced_by": [
+      "creator",
+      "operator",
+      "owner",
+      "issuer"
+    ],
+    "harmed": [
+      "issuer"
+    ],
+    "evidence": [
+      "lean:voucher_no_replay"
+    ],
+    "accepted_risk": "The issuer can lose by a duplicate, and it signs both leaves that could cause one. Nothing executable scans a whole tree for duplicates in the dense profile."
+  },
+  {
+    "gap": "The self-voucher (7.5, informative)",
+    "rule": "A voucher whose claim leaf equals its source can be redeemed again.",
+    "enforced_by": [
+      "nobody"
+    ],
+    "harmed": [
+      "nobody"
+    ],
+    "evidence": [
+      "lean:self_voucher_fixed"
+    ],
+    "accepted_risk": "No value moves."
+  },
+  {
+    "gap": "The sub-dust top-up (7.5 rule 6, 10.3)",
+    "rule": "An operator can block a whole-balance carve voucher with a top-up below DUST_MIN.",
+    "enforced_by": [
+      "operator"
+    ],
+    "harmed": [
+      "recipient"
+    ],
+    "evidence": [
+      "lean:voucher_survives_topup",
+      "python:tools/test_scripts.py::test_voucher_topup"
+    ],
+    "accepted_risk": "The scripts allow it, and the operator gains nothing. The top-up stays in the leaf, and the voucher can be redeemed once the residual reaches DUST_MIN. Merge vouchers are not affected, because they name the level that remains."
+  },
+  {
+    "gap": "`seq` monotonicity (10.3)",
+    "rule": "An issuer does not bring back an identity at or below a seq it has redeemed.",
+    "enforced_by": [
+      "issuer"
+    ],
+    "harmed": [
+      "issuer"
+    ],
+    "evidence": [
+      "lean:voucher_no_replay",
+      "lean:full_drain_lowers_seq"
+    ],
+    "accepted_risk": "The issuer signs every write that could do it, so only it can lose. Nothing executable checks an issuer's records."
+  },
+  {
+    "gap": "Amounts above zero and below `2^51` (5.2)",
+    "rule": "Every admitted leaf's amount is in range.",
+    "enforced_by": [
+      "operator",
+      "owner",
+      "member"
+    ],
+    "harmed": [
+      "member"
+    ],
+    "evidence": [
+      "lean:Reachable.wf",
+      "go:TestMoneyTotals",
+      "go:TestVerifyMemberCCVAndC0AndLeafValidation",
+      "go:TestFoldRejectsOverflow"
+    ]
+  },
+  {
+    "gap": "Key validity (5.2)",
+    "rule": "exit_key, owner_key and evictor_key are x coordinates of curve points.",
+    "enforced_by": [
+      "owner",
+      "member"
+    ],
+    "harmed": [
+      "owner",
+      "member"
+    ],
+    "evidence": [
+      "go:TestVerifyMemberCCVAndC0AndLeafValidation"
+    ]
+  },
+  {
+    "gap": "The sparse position function (5.4)",
+    "rule": "A joiner can find a usable nonce, and two leaves get different positions.",
+    "enforced_by": [
+      "owner"
+    ],
+    "harmed": [
+      "owner"
+    ],
+    "evidence": [
+      "lean:Script.posOk_iff",
+      "python:tools/test_conformance.py::test_pos_ok",
+      "go:TestPosLoMatchesScriptNumbers"
+    ],
+    "accepted_risk": "That H_pos spreads positions evenly is an assumption about SHA-256. A collision costs the joiner another nonce."
+  },
+  {
+    "gap": "`tree_id` inheritance (6.2, 7.10 rule 3)",
+    "rule": "A detach script's m_h compiles the parent's tree_id.",
+    "enforced_by": [
+      "creator"
+    ],
+    "harmed": [
+      "recipient",
+      "issuer"
+    ],
+    "evidence": [
+      "lean:voucher_survives_detach",
+      "python:tools/test_scripts.py::test_detach",
+      "go:TestFullRewriteDetach"
+    ]
+  },
+  {
+    "gap": "Lineage uniqueness of `tree_id` (6.2)",
+    "rule": "No two unrelated trees share a tree_id.",
+    "enforced_by": [
+      "creator"
+    ],
+    "harmed": [
+      "issuer",
+      "channel party"
+    ],
+    "evidence": [
+      "python:tools/test_chan.py::test_tree_id_binding",
+      "tla:chan-reused-identity"
+    ],
+    "accepted_risk": "The tests show that vouchers and channels bind tree_id, not that creators pick a new one. Deriving it from a spent outpoint (6.2) makes it unique, but that is only RECOMMENDED. An issuer should sign only for trees whose tree_id it has derived or checked."
+  },
+  {
+    "gap": "Authorisation (7.2 to 7.10)",
+    "rule": "The party a rule names signs the transaction or the message.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "member",
+      "operator",
+      "issuer"
+    ],
+    "evidence": [
+      "lean:rewrite_final_authorised",
+      "python:tools/test_scripts.py::test_audit_negatives",
+      "python:tools/test_ccv.py::test_audit_negatives_ccv",
+      "go:TestTransitionsEndToEnd"
+    ]
+  },
+  {
+    "gap": "The terminal branch (7.8) in traces",
+    "rule": "A history stops when the terminal branch removes the tree output.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "nobody"
+    ],
+    "evidence": [
+      "lean:ExitKT.terminal_conservation",
+      "python:tools/test_scripts.py"
+    ]
+  },
+  {
+    "gap": "`JOIN_h` grafts",
+    "rule": "A joiner checks both of its proofs at full length before it funds the join.",
+    "enforced_by": [
+      "member"
+    ],
+    "harmed": [
+      "member"
+    ],
+    "evidence": [
+      "lean:Script.join_member_can_exit",
+      "lean:Script.short_proof_strands",
+      "go:TestProofDepthHeightAndBitChecks",
+      "go:TestVerifyMemberCCVAndC0AndLeafValidation"
+    ]
+  },
+  {
+    "gap": "`CLAIM^x`, `UPDATE^x`, `REWRITE_h^x` (7.4 rule 5, 7.5.3, 7.9 rule 7)",
+    "rule": "No compiled option set has a script that goes around exit-key consent.",
+    "enforced_by": [
+      "creator",
+      "member"
+    ],
+    "harmed": [
+      "member",
+      "recipient"
+    ],
+    "evidence": [
+      "python:tools/test_options.py",
+      "go:TestConsentOptionSets"
+    ]
+  },
+  {
+    "gap": "Two tree outputs in one transaction (7.1 rule 1)",
+    "rule": "A transaction has one tree input, so the per-input rules cover all of it.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "member",
+      "operator"
+    ],
+    "evidence": [
+      "lean:Script.TreeTx.at_most_one",
+      "python:tools/test_guards.py::test_input_zero",
+      "python:tools/test_ccv.py::test_two_trees"
+    ]
+  },
+  {
+    "gap": "Replay of merge vouchers (7.5.4, 9.5, 9.6.3)",
+    "rule": "The operator keeps rules 1 to 5 of 9.5, and both parties keep its quiet period when they sign a write of P.",
+    "enforced_by": [
+      "operator",
+      "recipient"
+    ],
+    "harmed": [
+      "operator",
+      "recipient"
+    ],
+    "evidence": [
+      "lean:merge_spent_stays_spent",
+      "lean:merge_no_overpay",
+      "python:tools/test_scripts.py::merge_floor_cases",
+      "go:TestMergeVoucherPaysWhatWasSigned",
+      "go:TestFloorLedger",
+      "tla:source-any-recipient",
+      "tla:source-any-operator",
+      "tla:source-topup",
+      "tla:floor",
+      "tla:floor-reorg-2",
+      "tla:floor-no-rule-1",
+      "tla:floor-no-replacement",
+      "tla:floor-not-quiet-operator",
+      "tla:floor-not-quiet-recipient",
+      "tla:floor-no-rule-2-from-signing",
+      "tla:floor-any-version",
+      "tla:floor-same-amount",
+      "tla:floor-lowered-not-marked",
+      "tla:floor-not-final",
+      "go:TestReplacementNeedsOneVersion",
+      "go:TestReplacementNeedsOneAmount",
+      "go:TestFloorLedgerCarve",
+      "go:TestFloorLedgerNewLeaf",
+      "go:TestCarveVoucherReplaysMerge",
+      "go:TestCarveResidualRevivesMerge",
+      "go:TestCarveNeedsNewPair",
+      "go:TestQuietPeriod",
+      "go:TestQuietPeriodBlockBetweenChecks",
+      "go:TestQuietPeriodLock",
+      "go:TestBuildersStartQuietPeriod",
+      "go:TestTransferStartsNoQuietPeriod",
+      "go:TestReleasePreimageVoucher"
+    ],
+    "accepted_risk": "The ledger enforces rules 1, 2, 4 and 5 of 9.5 if the operator signs its vouchers through it and sets it on its builders. Nothing stops the operator from calling SignVoucher, SignVoucherH or msg.Voucher.Sign instead. Rule 3 is enforced only in part, and 9.5 lists what is not checked. The ledger sees only the writes and carves that are built with it set. A level computed from a decrease that has not been built is not refused. TLA+ covers the records for one source, with each version identified by the source's state and amount. It does not cover the roots or other leaves that the ledger also compares. No proof shows that the records cover every order of signatures. QuietPeriod refuses the operator's new vouchers and the recipient's releases during a quiet period, or from a source that is not in the latest final state. It relies on the caller's view of the chain, path checks and use of SignReplacementVoucher, and nothing stops a party from acting without it. It does not check that a write is signed only over a final state. The model is safe without that check, but it has no SPLIT, which can need it. TLA+ covers one pair, at most two writes built at a time and reorganisations of at most two blocks. It does not cover the write that creates P, carve vouchers on P, a second pair, or reclaim and re-join."
+  },
+  {
+    "gap": "Fixed by the rule change: the merge target's exit key (7.5.4 rule 2) and the transfer sibling's (7.9 rule 8)",
+    "rule": "A merge and a transfer move value only between leaves that exit to one key.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "recipient"
+    ],
+    "evidence": [
+      "lean:Reachable.exit_value",
+      "lean:rewrite_transfer_sound",
+      "python:tools/test_scripts.py::test_merge",
+      "python:tools/test_scripts.py::test_pending_rewrite",
+      "go:TestPendingRejects"
+    ]
+  },
+  {
+    "gap": "The merged pair's total (5.2)",
+    "rule": "The two leaves of a merged pair total less than 2^51.",
+    "enforced_by": [
+      "operator",
+      "member"
+    ],
+    "harmed": [
+      "member"
+    ],
+    "evidence": [
+      "lean:Reachable.wf",
+      "go:TestMoneyTotals"
+    ],
+    "accepted_risk": "2^51 sat is more than all the bitcoin that will exist, and input amounts bound every real tree."
+  },
+  {
+    "gap": "Signature hash types (7.2 rule 3, 10.7)",
+    "rule": "Signers use DEFAULT or ALL, which commit to every output.",
+    "enforced_by": [
+      "owner",
+      "operator"
+    ],
+    "harmed": [
+      "owner",
+      "operator"
+    ],
+    "evidence": [
+      "lean:Script.committed_weaker_free",
+      "python:tools/test_conformance.py::test_hash_types",
+      "go:TestSimulatorHashTypes"
+    ],
+    "accepted_risk": "A signer that uses NONE or SINGLE can only hurt itself. The scripts accept either."
+  },
+  {
+    "gap": "Single use of nonces (C.3.6)",
+    "rule": "A channel party records a nonce's use before it sends a signature made with it.",
+    "enforced_by": [
+      "channel party"
+    ],
+    "harmed": [
+      "channel party"
+    ],
+    "evidence": [
+      "p:tcSigningSafe",
+      "p:failSigningLate",
+      "p:failSigningMemory",
+      "go:TestNonceSurvivesRestart",
+      "go:TestNonceJournalFile",
+      "go:TestNonceJournalLock"
+    ],
+    "accepted_risk": "The file journal's lock stops a second open of the same file. It cannot stop a restored old backup, or one key used with two different journals."
+  },
+  {
+    "gap": "Lock times (7.9 rule 8, 7.11)",
+    "rule": "A reclaim confirms only after the leaf's deadline.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "recipient"
+    ],
+    "evidence": [
+      "lean:reclaim_sound",
+      "python:tools/test_scripts.py::test_reclaim",
+      "python:tools/test_mid.py::test_reclaim_mid",
+      "python:tools/test_ccv.py::test_reclaim_ccv",
+      "python:tools/test_guards.py::test_evict_after_negative_zero",
+      "go:TestNegativeZeroLockTime"
+    ]
+  },
+  {
+    "gap": "Rule 8 in traces",
+    "rule": "Over a whole history, reclaim-form rewrites never take a leaf's value from its exit key early.",
+    "enforced_by": [
+      "script"
+    ],
+    "harmed": [
+      "recipient"
+    ],
+    "evidence": [
+      "lean:rewrite_reclaimable_change",
+      "lean:Script.rewrite_branch",
+      "python:tools/test_scripts.py::test_pending_rewrite",
+      "python:tools/test_conformance.py::test_reclaim_branches"
+    ],
+    "accepted_risk": "This is proved and tested one transaction at a time, not over a history."
+  },
+  {
+    "gap": "The dust floor on exits (0.11.0)",
+    "rule": "An exit output at DUST_MIN meets relay policy.",
+    "enforced_by": [
+      "creator"
+    ],
+    "harmed": [
+      "owner"
+    ],
+    "evidence": [
+      "lean:Reachable.dust"
+    ],
+    "accepted_risk": "DUST_MIN is fixed when the tree is created and relay policy can change. If it rises, a small leaf may need a miner that accepts the old limit, or an added input."
+  }
+]

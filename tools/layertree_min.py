@@ -54,7 +54,7 @@ def exit_script(depth):
          "OP_TOALTSTACK", "OP_TOALTSTACK"]                         #            | spk0 m r
     # authorisation (as MID, but is_evict need not be kept)
     s += ["OP_IF",
-          3, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP",
+          3, "OP_PICK"] + M.nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP",
           10, "OP_PICK", "OP_CHECKSIGVERIFY"] + M.padz() + [6, "OP_PICK", "OP_EQUALVERIFY",
           "OP_ELSE", 11, "OP_PICK", "OP_CHECKSIGVERIFY", "OP_2DROP", "OP_DROP",
           "OP_ENDIF"]                                              # leaf(10)
@@ -81,20 +81,26 @@ def sighash_tail():
     Stack on entry: raw(9) S8 outs, where S8 is le64 of the tree input's
     amount and outs the serialisation of the constrained leading outputs ;
     altstack: .. spk0, the tree input's scriptPubKey. Ends in the OP_CHECKSIG
-    under G that forces the assembled message to be the real one."""
-    # raw pieces are now directly below: e31 tapleaf sha_seqs sha_prevouts ver lock spk_in1 amt_in1 extra_outs
+    under G that forces the assembled message to be the real one. Every
+    fixed-width witness slice carries an OP_SIZE check so cross-field
+    splicing and non-two-input shapes are rejected."""
+    # raw pieces are now directly below: e31 sha_seqs tapleaf sha_prevouts ver lock spk_in1_ser amt_in1 extra_outs
     s = [2, "OP_ROLL", "OP_CAT", "OP_SHA256"]                        # S8 sha_outputs
-    s += [2, "OP_ROLL", "OP_ROT", "OP_SWAP", "OP_CAT", "OP_SHA256"]  # sha_outputs sha_amounts   (S8||amt_in1)
+    s += [2, "OP_ROLL", "OP_SIZE", 8, "OP_EQUALVERIFY",
+          "OP_ROT", "OP_SWAP", "OP_CAT", "OP_SHA256"]                # sha_outputs sha_amounts   (S8||amt_in1, 16B => 2 inputs)
     s += ["OP_FROMALTSTACK", bytes([0x22]), "OP_SWAP", "OP_CAT",     # ... (22||spk0)
-          3, "OP_ROLL", "OP_CAT", "OP_SHA256"]                       # sha_outputs sha_amounts sha_spks
+          3, "OP_ROLL", "OP_SIZE", "OP_0NOTEQUAL", "OP_VERIFY",
+          "OP_CAT", "OP_SHA256"]                                     # sha_outputs sha_amounts sha_spks
     # message: 00 00 ver lock sha_prevouts sha_amounts sha_spks sha_seqs sha_outputs 02 00000000 tapleaf 00 ffffffff
-    s += [3, "OP_ROLL", 4, "OP_ROLL",                                # sha_out sha_amt sha_spk lock ver
+    s += [3, "OP_ROLL", "OP_SIZE", 4, "OP_EQUALVERIFY",              # sha_out sha_amt sha_spk lock
+          4, "OP_ROLL", "OP_SIZE", 4, "OP_EQUALVERIFY",              # sha_out sha_amt sha_spk lock ver
           bytes([0, 0]), "OP_SWAP", "OP_CAT", "OP_SWAP", "OP_CAT",   # sha_out sha_amt sha_spk (0000||ver||lock)
-          4, "OP_ROLL", "OP_CAT",                                    # sha_out sha_amt sha_spk (..||sha_prevouts)
+          4, "OP_ROLL", "OP_SIZE", 32, "OP_EQUALVERIFY", "OP_CAT",   # sha_out sha_amt sha_spk (..||sha_prevouts)
           "OP_ROT", "OP_CAT", "OP_SWAP", "OP_CAT",                   # sha_out (..||sha_amt||sha_spk)
-          3, "OP_ROLL", "OP_CAT", "OP_SWAP", "OP_CAT",               # (..||sha_seqs||sha_out)
+          3, "OP_ROLL", "OP_SIZE", 32, "OP_EQUALVERIFY",
+          "OP_CAT", "OP_SWAP", "OP_CAT",                             # (..||sha_seqs||sha_out)
           bytes([0x02, 0, 0, 0, 0]), "OP_CAT",
-          "OP_SWAP", "OP_CAT",                                       # (..||tapleaf)
+          "OP_SWAP", "OP_SIZE", 32, "OP_EQUALVERIFY", "OP_CAT",      # (..||tapleaf)
           bytes([0x00, 0xff, 0xff, 0xff, 0xff]), "OP_CAT"]           # msg
     s += M.tagged(TAPSIGHASH_PREFIX)                                 # sighash
     s += [G_X + G_X, "OP_SWAP", "OP_CAT"] + M.tagged(CHALLENGE_PREFIX)   # e31 e

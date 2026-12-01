@@ -23,7 +23,7 @@ binding to the output, the encodings and what is not proved.
 \subsection{Headline Theorems}\label{app:lean-heads}
 
 The audit file \lean{Axioms.lean} prints one line for each of the
-\LeanTheoremCount{} headline theorems, in eight groups.
+\LeanTheoremCount{} headline theorems, in nine groups.
 
 \begin{center}\scriptsize
 \begin{tabular}{@{}llrp{7.2cm}@{}}
@@ -34,10 +34,11 @@ Tree & \lean{Tree} & 4 & roots bind trees (\lean{root\_inj}); a node and path th
 Transitions & \lean{Transitions} & 21 & a step is a subtree replacement; steps conserve sums with no hash assumption; the honest exit witness is valid; \tr{EXIT}$_K$ pays within the exit rule; \tr{JOIN}, \tr{UPDATE} and \tr{CLAIM} are sound; the terminal branch; the sparse profile \\
 Cohort & \lean{Cohort} & 14 & sweep, \tr{REWRITE} (with the reclaim form), \tr{DETACH}, merge and reclaim are sound and conserve value \\
 Trace & \lean{Trace} & 9 & along a history the books balance, leaves stay well formed, above the dust floor and evictable, and every on-chain root is that of a reachable tree \\
-Voucher & \lean{Voucher} & 6 & a voucher cannot be replayed and survives a top-up and a detach; a final leaf is never carved \\
-Receive & \lean{Receive} & 6 & a merge changes no body, raises its target monotonically, cannot be replayed and cannot overpay; value held for one exit key never decreases \\
+Voucher & \lean{Voucher} & 11 & a voucher cannot be replayed and survives a top-up and a detach, after which a partial one needs a free position; a final leaf is never carved; a full drain into the source's own slot can lower its $\sq$ \\
+Receive & \lean{Receive} & 8 & a merge changes no body, only lowers its source, cannot be replayed whatever the target becomes, and cannot overpay; value held for one exit key never decreases \\
 Binding & \lean{Binding} & 2 & a witness root and taptree that pass the scriptPubKey check are the committed ones, in FULL and CCV \\
-Encoding & \lean{Encoding} & 10 & serialisations are injective; \lean{enc64} is the minimal encoding; the \lean{SEQ\_FINAL} and \lean{PADZ} facts \\
+Encoding & \lean{Encoding} & 14 & serialisations are injective; \lean{enc64} is the minimal encoding; the \lean{SEQ\_FINAL}, \lean{PADZ}, \lean{NONNEG} and sparse-position facts \\
+Script & \lean{Script} & 22 & what single checks in the scripts establish, and what goes wrong without them: the \lean{NONNEG} and input-0 checks, signed-message widths, cohort bounds and inclusion depth \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -211,12 +212,12 @@ deadline compared against a lock-time parameter:
 
 \begin{lstlisting}
 theorem merge_sound (t : Tree d) (path : List (Bool × Node H))
-    (b : Bool) (src tgt : Leaf) (X : Nat) (r' : Node H) (out0 : Nat)
+    (b : Bool) (src tgt : Leaf) (Y : Nat) (r' : Node H) (out0 : Nat)
     (hwf : path.length + 1 = d)
-    (hm : Merge auth π t.root path b src tgt X r' out0) :
+    (hm : Merge auth π t.root path b src tgt Y r' out0) :
     out0 = t.root.sum ∧ tgt.ownerKey = src.exitKey ∧
-    tgt.exitKey = src.exitKey ∧ tgt.amount < X ∧
-    (Tree.tip (mergedSource src (X - tgt.amount))).total + X
+    tgt.exitKey = src.exitKey ∧ Y < src.amount ∧
+    (Tree.tip (mergedSource src Y)).total + (mergedTarget src tgt Y).amount
       = src.amount + tgt.amount ∧
     ∃ c : Pos d 1, t.get (c.pairAt b) = some src ∧
       t.get (c.pairAt (!b)) = some tgt ∧ ...
@@ -231,9 +232,9 @@ theorem reclaim_sound (t : Tree d) (path : List (Bool × Node H))
 \end{lstlisting}
 
 The tail of \lean{merge\_sound} is elided; it says the successor tree is
-\lean{mergeTree}, in which the source is lowered by the draw, with every
-field but its amount unchanged and its \lean{seq} included, and the
-target is raised to exactly $X$. \lean{reclaim\_only\_flagged} adds that
+\lean{mergeTree}, in which the source is lowered to exactly $Y$ (or is
+$\Emp_0$ when $Y = 0$), with every field but its amount unchanged, its
+\lean{seq} included, and the target is raised by the difference. \lean{reclaim\_only\_flagged} adds that
 every leaf that is not reclaimable survives a reclaim and that a tree
 with no reclaim key accepts none. \lean{rewrite\_transfer\_sound} is the
 analogue for the reclaim form of \tr{REWRITE}$_h$ (spec 7.9 rule~8): an
@@ -243,17 +244,24 @@ and \lean{rewrite\_reclaimable\_change} says a reclaimable leaf otherwise
 changes only by an amount-only increase or after its deadline, never
 needing its owner.
 
-Three theorems state the properties the construction was designed for.
-\lean{merge\_stale\_rejected}: if the target already holds $X$ or more, no
-merge to $X$ is accepted, so replaying a voucher, or redeeming an older
-and lower one after a newer, moves nothing; \lean{merge\_target\_monotone}
-gives the accepted case, where the target's level rises to exactly $X$.
+These theorems state the properties the construction was designed for.
+\lean{merge\_stale\_rejected}: if the source already holds $Y$ or less, no
+merge to $Y$ is accepted, so replaying a voucher, or redeeming an older
+and higher one after a newer, moves nothing; \lean{merge\_source\_monotone}
+gives the accepted case, where the source's level falls to exactly $Y$.
+\lean{merge\_spent\_stays\_spent}: a voucher that has been redeemed is
+refused in every later state whose source position is as the merge left
+it, whatever the other positions hold. \lean{merge\_target\_free}: which
+leaf with the right keys is the target changes nothing about a voucher.
+An earlier version recorded the level in the target, whose owner can give
+it any body and amount alone (\lean{full\_drain\_lowers\_seq}), and the
+same voucher then paid more than once.
 \lean{merge\_body\_preserved}: a merge changes no leaf's body, so it voids
 no voucher against its source. \lean{merge\_no\_overpay}: along any
-history, merges into one target move at most the largest level signed for
-it plus what merges move out of it, under the hypothesis that nothing but
-a merge lowers the target (the operator's duty to advance the target's
-\lean{seq} in any decrease it co-signs, which the scripts do not check),
+history, merges out of one source move at most its starting amount less
+the lowest level signed, plus what merges move into it, under the
+hypothesis that nothing but a merge raises the source (which, for the
+writes it co-signs, the operator ensures by the floor rule of spec~9.5),
 and every such merge moves value between leaves exiting to one key.
 \lean{merge\_cycle\_overpays} is the case the bound allows for, a cycle
 between two leaves of one key. The first version of the rules required the
@@ -460,9 +468,9 @@ Alg.~\ref{alg:redeem} Redeem & \lean{Voucher.Redeemable}, \lean{Voucher.issue\_r
 Alg.~\ref{alg:swap} Swap & the voucher half only (\lean{Voucher}); the ordering with an HTLC is outside the model \\
 Alg.~\ref{alg:rewrite} Rewrite & \lean{Rewrite}, \lean{rewrite\_sound}, \lean{rewrite\_payout\_conservation} \\
 Alg.~\ref{alg:evict} Evict & \lean{evictSubtree\_sound}, \lean{claim\_evictable}, \lean{Reachable.evictable} \\
-Alg.~\ref{alg:receive} Receive & \lean{MergeVoucher}, \lean{merge\_body\_preserved}, \lean{merge\_stale\_rejected}, \lean{merge\_no\_overpay}, \lean{merge\_cycle\_overpays} \\
-Alg.~\ref{alg:settle} SettleWindow & \lean{rewrite\_transfer\_sound}, \lean{merge\_target\_monotone}, \lean{Reachable.exit\_value} \\
-Alg.~\ref{alg:watch} Watch & \lean{MergeVoucher.Redeemable}, \lean{merge\_target\_monotone}, \lean{Tree.path\_maintenance} \\
+Alg.~\ref{alg:receive} Receive & \lean{MergeVoucher}, \lean{merge\_body\_preserved}, \lean{merge\_stale\_rejected}, \lean{merge\_spent\_stays\_spent}, \lean{merge\_target\_free}, \lean{merge\_no\_overpay}, \lean{merge\_cycle\_overpays} \\
+Alg.~\ref{alg:settle} SettleWindow & \lean{rewrite\_transfer\_sound}, \lean{merge\_source\_monotone}, \lean{Reachable.exit\_value} \\
+Alg.~\ref{alg:watch} Watch & \lean{MergeVoucher.Redeemable}, \lean{merge\_source\_monotone}, \lean{Tree.path\_maintenance} \\
 Alg.~\ref{alg:reclaim} Reclaim & \lean{Reclaim}, \lean{reclaim\_sound}, \lean{reclaim\_only\_flagged} \\
 \midrule
 \multicolumn{2}{@{}l}{\emph{Lemmas and theorems of \S\ref{sec:security}}} \\
@@ -575,15 +583,14 @@ structure Detach (auth : Prop) (h : Nat) (r : Node H) (path : List (Bool × Node
   out1_eq : out1 = sub.sum
   authorised : auth
 
-structure MergeOk (π : Params) (src tgt : Leaf) (X : Nat) : Prop where
+structure MergeOk (π : Params) (src tgt : Leaf) (Y : Nat) : Prop where
   owner_eq : tgt.ownerKey = src.exitKey
   exit_eq : tgt.exitKey = src.exitKey
   src_not_final : src.seq ≠ π.seqFinal
   tgt_not_final : tgt.seq ≠ π.seqFinal
   tgt_not_reclaimable : ¬ π.Reclaimable tgt
-  raise : tgt.amount < X
-  draw_le : X - tgt.amount ≤ src.amount
-  residual_dust : X - tgt.amount = src.amount ∨ π.dustMin ≤ src.amount - (X - tgt.amount)
+  lower : Y < src.amount
+  floor_dust : Y = 0 ∨ π.dustMin ≤ Y
 
 structure Reclaim (auth : Prop) (π : Params) (lockTime : Nat) (r : Node H)
     (path : List (Bool × Node H)) (l : Leaf) (r' : Node H) (out0 : Nat) : Prop where
@@ -617,7 +624,7 @@ hypothesis & stands for & used by \\
 real-tree invariant & creation check + grounded grafts (off-chain) & every theorem stated for a \lean{Tree} \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{used by Theorem~\ref{thm:uc} but outside Lean}} \\
-compiler correctness & the bytecode implements $\Pred_\tau$ (tested, 3{,}019 checks) & $\Gledger[\Pred_\tau]$ \\
+compiler correctness & the bytecode implements $\Pred_\tau$ (tested, 7{,}668 checks) & $\Gledger[\Pred_\tau]$ \\
 opcode semantics & [A-1] to [A-6] (Table~\ref{tab:assume}) & every tier \\
 {[C]} & contention: $\kappa$, $\beta$ (\S\ref{sec:func}) & liveness \\
 {[MIN]} & CR of TapSighash and the challenge hash & MIN \\
@@ -649,13 +656,14 @@ module & lines & contents \\
 \lean{Leaf.lean} & 132 & \lean{Leaf}, \lean{Leaf.WF}, \lean{Params}, \lean{Node}, \lean{leafNode}, \lean{leafNode\_inj} \\
 \lean{Tree.lean} & 646 & trees, positions, sibling pairs, paths, \lean{fold}, subtree positions (\lean{Pos.append}), all tree theorems \\
 \lean{Transitions.lean} & 774 & \lean{Step}, \lean{Steps}, the transitions, the terminal branch, sparse positions \\
-\lean{Cohort.lean} & 673 & \tr{EVICT\_SUBTREE}$_h$, \tr{REWRITE}$_h$ with rule~8, \tr{DETACH}$_h$ on published subtrees, \lean{Merge}, \lean{Reclaim} \\
-\lean{Voucher.lean} & 340 & vouchers, non-replay, survival of a top-up and of a detach \\
-\lean{Receive.lean} & 459 & merge vouchers, target monotonicity, the overpay bound, \lean{Reachable.exit\_value} \\
-\lean{Trace.lean} & 794 & transition records, \lean{Reachable}, \lean{Chain}, the trace invariants \\
+\lean{Cohort.lean} & 683 & \tr{EVICT\_SUBTREE}$_h$, \tr{REWRITE}$_h$ with rule~8, \tr{DETACH}$_h$ on published subtrees, \lean{Merge}, \lean{Reclaim} \\
+\lean{Voucher.lean} & 461 & vouchers, non-replay, survival of a top-up and of a detach, full drains \\
+\lean{Receive.lean} & 477 & merge vouchers, source monotonicity, the overpay bound, \lean{Reachable.exit\_value} \\
+\lean{Trace.lean} & 795 & transition records, \lean{Reachable}, \lean{Chain}, the trace invariants \\
 \lean{Binding.lean} & 123 & \lean{BindingModel}, the binding theorems, the CCV tweak (\lean{CCVTweak}) \\
-\lean{Encoding.lean} & 447 & encodings, serialisation injectivity, \lean{SEQ\_FINAL} \\
-\lean{Axioms.lean} & 94 & the axiom audit \\
+\lean{Encoding.lean} & 601 & encodings, serialisation injectivity, \lean{SEQ\_FINAL}, \lean{PADZ} \\
+\lean{Script.lean} & 470 & what single script checks establish \\
+\lean{Axioms.lean} & 129 & the axiom audit \\
 \bottomrule
 \end{tabular}
 \end{center}

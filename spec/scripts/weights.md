@@ -45,90 +45,90 @@ The difference column is measured minus model. For a row whose shape is the mode
 | FULL/D | 16 | EVICT_SUBTREE_2 (3 swept) | 2709 | 1051 | 37 | 4835 | 1209 | 40 | 1219 | 344 | 5219 | 1305 | +96 | 2 in / 5 out (4 P2TR, 1 P2WPKH) |
 | FULL/D | 16 | EVICT_SUBTREE_4 (13 swept) | 5281 | 2129 | 45 | 8485 | 2122 | 48 | 2134 | 2064 | 10597 | 2650 | +528 | 2 in / 15 out (14 P2TR, 1 P2WPKH) |
 | FULL/D | 16 | EVICT_SUBTREE_6 (51 swept) | 16097 | 6455 | 89 | 23627 | 5907 | 92 | 5930 | 8600 | 32319 | 8080 | +2173 | 2 in / 53 out (52 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_2 (exit, 4 changed) | 2803 | 1423 | 45 | 5301 | 1326 | 48 | 1338 | 516 | 5865 | 1467 | +141 | 2 in / 6 out (5 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_2 (update, 4 changed) | 2803 | 1887 | 45 | 5765 | 1442 | 48 | 1454 | -172 | 5641 | 1411 | -31 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_2 (mixed, 3 changed) | 2803 | 1528 | 43 | 5406 | 1352 | 46 | 1363 | 0 | 5452 | 1363 | +11 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_4 (exit, 16 changed) | 5624 | 3501 | 77 | 10200 | 2550 | 80 | 2570 | 2580 | 12860 | 3215 | +665 | 2 in / 18 out (17 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_4 (update, 16 changed) | 5624 | 5357 | 77 | 12056 | 3014 | 80 | 3034 | -172 | 11964 | 2991 | -23 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_4 (mixed, 13 changed) | 5624 | 4099 | 70 | 10798 | 2700 | 73 | 2718 | 172 | 11043 | 2761 | +61 | 2 in / 4 out (3 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_6 (exit, 64 changed) | 17596 | 12059 | 217 | 30730 | 7683 | 220 | 7738 | 10836 | 41786 | 10447 | +2764 | 2 in / 66 out (65 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_6 (update, 64 changed) | 17596 | 19483 | 217 | 38154 | 9539 | 220 | 9594 | -172 | 38202 | 9551 | +12 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| FULL/D | 16 | REWRITE_6 (mixed, 51 changed) | 17596 | 14104 | 189 | 32775 | 8194 | 192 | 8242 | 1376 | 34343 | 8586 | +392 | 2 in / 11 out (10 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_2 (exit, 4 changed) | 2843 | 1423 | 45 | 5341 | 1336 | 48 | 1348 | 516 | 5905 | 1477 | +141 | 2 in / 6 out (5 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_2 (update, 4 changed) | 2843 | 1887 | 45 | 5805 | 1452 | 48 | 1464 | -172 | 5681 | 1421 | -31 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_2 (mixed, 3 changed) | 2843 | 1528 | 43 | 5446 | 1362 | 46 | 1373 | 0 | 5492 | 1373 | +11 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_4 (exit, 16 changed) | 5784 | 3501 | 77 | 10360 | 2590 | 80 | 2610 | 2580 | 13020 | 3255 | +665 | 2 in / 18 out (17 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_4 (update, 16 changed) | 5784 | 5357 | 77 | 12216 | 3054 | 80 | 3074 | -172 | 12124 | 3031 | -23 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_4 (mixed, 13 changed) | 5784 | 4099 | 70 | 10958 | 2740 | 73 | 2758 | 172 | 11203 | 2801 | +61 | 2 in / 4 out (3 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_6 (exit, 64 changed) | 18236 | 12059 | 217 | 31370 | 7843 | 220 | 7898 | 10836 | 42426 | 10607 | +2764 | 2 in / 66 out (65 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_6 (update, 64 changed) | 18236 | 19483 | 217 | 38794 | 9699 | 220 | 9754 | -172 | 38842 | 9711 | +12 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| FULL/D | 16 | REWRITE_6 (mixed, 51 changed) | 18236 | 14104 | 189 | 33415 | 8354 | 192 | 8402 | 1376 | 34983 | 8746 | +392 | 2 in / 11 out (10 P2TR, 1 P2WPKH) |
 | FULL/D | 16 | DETACH_8 | 1548 | 497 | 23 | 3120 | 780 | 26 | 787 | 0 | 3146 | 787 | +7 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
 | FULL/D | 8 | EXIT_1 from the detached tree (owner) | 1397 | 573 | 23 | 3045 | 762 | 26 | 768 | -124 | 2947 | 737 | -25 | 2 in / 2 out (2 P2TR, 0 P2WPKH) |
-| MID/D | 16 | EXIT_1 (owner) | 3367 | 978 | 167 | 5420 | 1355 | 170 | 1398 | 0 | 5590 | 1398 | +43 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| MID/D | 16 | EXIT_1 (evict) | 3367 | 979 | 167 | 5421 | 1356 | 170 | 1398 | -124 | 5467 | 1367 | +11 | 2 in / 2 out (2 P2TR, 0 P2WPKH) |
+| MID/D | 16 | EXIT_1 (owner) | 3371 | 978 | 167 | 5424 | 1356 | 170 | 1399 | 0 | 5594 | 1399 | +43 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| MID/D | 16 | EXIT_1 (evict) | 3371 | 979 | 167 | 5425 | 1357 | 170 | 1399 | -124 | 5471 | 1368 | +11 | 2 in / 2 out (2 P2TR, 0 P2WPKH) |
 | MID/D | 16 | JOIN_2 | 2884 | 794 | 137 | 4753 | 1189 | 140 | 1224 | -296 | 4597 | 1150 | -39 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
 | MID/D | 16 | JOINK_2 | 5885 | 1637 | 301 | 8597 | 2150 | 306 | 2226 | -296 | 8607 | 2152 | +2 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
 | MID/D | 16 | UPDATE | 3479 | 1156 | 174 | 5710 | 1428 | 177 | 1472 | -296 | 5591 | 1398 | -30 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/D | 16 | CLAIM | 6526 | 1840 | 330 | 9441 | 2361 | 335 | 2444 | -296 | 9480 | 2370 | +9 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/D | 16 | CLAIM | 6530 | 1840 | 330 | 9445 | 2362 | 335 | 2445 | -296 | 9484 | 2371 | +9 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
 | MID/D | 16 | UPDATE_X | 3483 | 1225 | 175 | 5783 | 1446 | 178 | 1491 | -296 | 5665 | 1417 | -29 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/D | 16 | CLAIM_H | 6534 | 1869 | 331 | 9478 | 2370 | 336 | 2454 | -296 | 9518 | 2380 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/D | 16 | SPLIT | 6371 | 1821 | 330 | 9267 | 2317 | 335 | 2401 | -296 | 9306 | 2327 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/D | 16 | CLAIM_X | 6530 | 1901 | 331 | 9506 | 2377 | 336 | 2461 | -296 | 9546 | 2387 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/D | 16 | CLAIM_HX | 6538 | 1933 | 332 | 9546 | 2387 | 337 | 2471 | -296 | 9587 | 2397 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/S | 31 | EXIT_1 (owner) | 9402 | 796 | 306 | 11273 | 2819 | 311 | 2896 | 0 | 11584 | 2896 | +77 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| MID/S | 31 | EXIT_1 (evict) | 9402 | 797 | 306 | 11274 | 2819 | 311 | 2897 | -124 | 11461 | 2866 | +47 | 2 in / 2 out (2 P2TR, 0 P2WPKH) |
+| MID/D | 16 | CLAIM_H | 6538 | 1869 | 331 | 9482 | 2371 | 336 | 2455 | -296 | 9522 | 2381 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/D | 16 | SPLIT | 6375 | 1821 | 330 | 9271 | 2318 | 335 | 2402 | -296 | 9310 | 2328 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/D | 16 | CLAIM_X | 6534 | 1901 | 331 | 9510 | 2378 | 336 | 2462 | -296 | 9550 | 2388 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/D | 16 | CLAIM_HX | 6542 | 1933 | 332 | 9550 | 2388 | 337 | 2472 | -296 | 9591 | 2398 | +10 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/S | 31 | EXIT_1 (owner) | 9406 | 796 | 306 | 11277 | 2820 | 311 | 2897 | 0 | 11588 | 2897 | +77 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| MID/S | 31 | EXIT_1 (evict) | 9406 | 797 | 306 | 11278 | 2820 | 311 | 2898 | -124 | 11465 | 2867 | +47 | 2 in / 2 out (2 P2TR, 0 P2WPKH) |
 | MID/S | 31 | JOIN_0 | 9382 | 783 | 302 | 11240 | 2810 | 307 | 2887 | -296 | 11251 | 2813 | +3 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
 | MID/S | 31 | JOINK_2 | 18241 | 1433 | 595 | 20749 | 5188 | 600 | 5338 | -296 | 21053 | 5264 | +76 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
 | MID/S | 31 | UPDATE | 9525 | 1002 | 313 | 11602 | 2901 | 318 | 2980 | -296 | 11624 | 2906 | +5 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/S | 31 | CLAIM | 18596 | 1551 | 608 | 21222 | 5306 | 613 | 5459 | -296 | 21539 | 5385 | +79 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/S | 31 | CLAIM | 18600 | 1551 | 608 | 21226 | 5307 | 613 | 5460 | -296 | 21543 | 5386 | +79 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
 | MID/S | 31 | UPDATE_X | 9529 | 1032 | 314 | 11636 | 2909 | 319 | 2989 | -296 | 11659 | 2915 | +6 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/S | 31 | CLAIM_H | 18604 | 1446 | 609 | 21125 | 5282 | 614 | 5435 | -296 | 21443 | 5361 | +79 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/S | 31 | SPLIT | 18441 | 1420 | 608 | 20936 | 5234 | 613 | 5388 | -296 | 21253 | 5314 | +80 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/S | 31 | CLAIM_X | 18600 | 1483 | 609 | 21158 | 5290 | 614 | 5443 | -296 | 21476 | 5369 | +79 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/S | 31 | CLAIM_HX | 18608 | 1515 | 610 | 21198 | 5300 | 615 | 5454 | -296 | 21517 | 5380 | +80 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| MID/D | 16 | EVICT_SUBTREE_2 | 4169 | 1157 | 182 | 6401 | 1601 | 185 | 1647 | 344 | 6930 | 1733 | +132 | 2 in / 5 out (4 P2TR, 1 P2WPKH) |
-| MID/D | 16 | EVICT_SUBTREE_4 | 7977 | 2417 | 330 | 11469 | 2868 | 335 | 2951 | 2064 | 13868 | 3467 | +599 | 2 in / 15 out (14 P2TR, 1 P2WPKH) |
-| MID/D | 16 | EVICT_SUBTREE_6 | 24169 | 7461 | 950 | 32705 | 8177 | 955 | 8415 | 8600 | 42260 | 10565 | +2388 | 2 in / 53 out (52 P2TR, 1 P2WPKH) |
+| MID/S | 31 | CLAIM_H | 18608 | 1446 | 609 | 21129 | 5283 | 614 | 5436 | -296 | 21447 | 5362 | +79 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/S | 31 | SPLIT | 18445 | 1420 | 608 | 20940 | 5235 | 613 | 5389 | -296 | 21257 | 5315 | +80 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/S | 31 | CLAIM_X | 18604 | 1483 | 609 | 21162 | 5291 | 614 | 5444 | -296 | 21480 | 5370 | +79 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/S | 31 | CLAIM_HX | 18612 | 1515 | 610 | 21202 | 5301 | 615 | 5455 | -296 | 21521 | 5381 | +80 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| MID/D | 16 | EVICT_SUBTREE_2 | 4185 | 1157 | 182 | 6417 | 1605 | 185 | 1651 | 344 | 6946 | 1737 | +132 | 2 in / 5 out (4 P2TR, 1 P2WPKH) |
+| MID/D | 16 | EVICT_SUBTREE_4 | 8041 | 2417 | 330 | 11533 | 2884 | 335 | 2967 | 2064 | 13932 | 3483 | +599 | 2 in / 15 out (14 P2TR, 1 P2WPKH) |
+| MID/D | 16 | EVICT_SUBTREE_6 | 24425 | 7461 | 950 | 32961 | 8241 | 955 | 8479 | 8600 | 42516 | 10629 | +2388 | 2 in / 53 out (52 P2TR, 1 P2WPKH) |
 | MID/D | 16 | DETACH_8 | 2174 | 534 | 85 | 3783 | 946 | 88 | 968 | 0 | 3871 | 968 | +22 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| MID/D | 8 | EXIT_1 from the detached tree (owner) | 2087 | 638 | 95 | 3800 | 950 | 98 | 975 | -124 | 3774 | 944 | -6 | 2 in / 2 out (2 P2TR, 0 P2WPKH) |
-| MIN/D | 16 | EXIT_1 (owner) | 3640 | 1175 | 176 | 5890 | 1473 | 179 | 1518 | 0 | 6069 | 1518 | +45 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| MIN/D | 16 | SPLIT | 6655 | 2018 | 339 | 9748 | 2437 | 344 | 2523 | -172 | 9920 | 2480 | +43 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | EXIT_1 (owner) | 1716 | 838 | 37 | 3629 | 908 | 40 | 918 | 0 | 3669 | 918 | +10 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | EXIT_1 (evict) | 1716 | 839 | 37 | 3630 | 908 | 40 | 918 | -396 | 3274 | 819 | -89 | 1 in / 2 out (2 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | EXIT_1 (terminal) | 1716 | 837 | 37 | 3628 | 907 | 40 | 917 | -172 | 3496 | 874 | -33 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | JOIN_2 | 1456 | 679 | 33 | 3210 | 803 | 36 | 812 | -172 | 3074 | 769 | -34 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | JOINK_2 | 3160 | 1461 | 71 | 5696 | 1424 | 74 | 1443 | -296 | 5474 | 1369 | -55 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | UPDATE | 1752 | 1016 | 38 | 3843 | 961 | 41 | 971 | -296 | 3588 | 897 | -64 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | EXIT_2 | 3362 | 1677 | 72 | 6114 | 1529 | 75 | 1548 | 48 | 6237 | 1560 | +31 | 2 in / 3 out (3 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | EVICT_SUBTREE_1 | 1962 | 681 | 35 | 3718 | 930 | 38 | 939 | -320 | 3436 | 859 | -71 | 1 in / 3 out (1 P2TR, 2 P2WPKH) |
-| CCV/D | 16 | UPDATE_X | 1759 | 1080 | 39 | 3914 | 979 | 42 | 989 | -296 | 3660 | 915 | -64 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | SPLIT | 3378 | 1610 | 69 | 6063 | 1516 | 72 | 1534 | -296 | 5839 | 1460 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | CLAIM | 3490 | 1626 | 69 | 6191 | 1548 | 72 | 1566 | -296 | 5967 | 1492 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | CLAIM_H | 3498 | 1658 | 70 | 6231 | 1558 | 73 | 1576 | -296 | 6008 | 1502 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | CLAIM_X | 3497 | 1690 | 70 | 6262 | 1566 | 73 | 1584 | -296 | 6039 | 1510 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | CLAIM_HX | 3505 | 1722 | 71 | 6302 | 1576 | 74 | 1594 | -296 | 6080 | 1520 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | EXIT_1 (owner) | 4762 | 262 | 37 | 6099 | 1525 | 40 | 1535 | 0 | 6139 | 1535 | +10 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| CCV/S | 32 | EXIT_1 (evict) | 4762 | 263 | 37 | 6100 | 1525 | 40 | 1535 | -396 | 5744 | 1436 | -89 | 1 in / 2 out (2 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | EXIT_1 (terminal) | 4762 | 180 | 37 | 6017 | 1505 | 40 | 1515 | -172 | 5885 | 1472 | -33 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV/S | 32 | JOIN_0 | 4746 | 303 | 36 | 6124 | 1531 | 39 | 1541 | -296 | 5867 | 1467 | -64 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | JOINK_2 | 9388 | 542 | 69 | 11005 | 2752 | 72 | 2770 | -296 | 10781 | 2696 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | UPDATE | 4962 | 483 | 38 | 6520 | 1630 | 41 | 1641 | -296 | 6265 | 1567 | -63 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | EXIT_2 | 9454 | 566 | 72 | 11095 | 2774 | 75 | 2793 | 48 | 11218 | 2805 | +31 | 2 in / 3 out (3 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | UPDATE_X | 4969 | 547 | 39 | 6591 | 1648 | 42 | 1659 | -296 | 6337 | 1585 | -63 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | SPLIT | 9472 | 419 | 69 | 10966 | 2742 | 72 | 2760 | -296 | 10742 | 2686 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | CLAIM | 9584 | 419 | 69 | 11078 | 2770 | 72 | 2788 | -296 | 10854 | 2714 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | CLAIM_H | 9592 | 451 | 70 | 11118 | 2780 | 73 | 2798 | -296 | 10895 | 2724 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | CLAIM_X | 9591 | 483 | 70 | 11149 | 2788 | 73 | 2806 | -296 | 10926 | 2732 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/S | 32 | CLAIM_HX | 9599 | 515 | 71 | 11189 | 2798 | 74 | 2816 | -296 | 10967 | 2742 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
-| CCV/D | 16 | REWRITE_2 (exit, 4 changed) | 2434 | 1359 | 43 | 4868 | 1217 | 46 | 1229 | 516 | 5430 | 1358 | +141 | 2 in / 6 out (5 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_2 (update, 4 changed) | 2434 | 1823 | 43 | 5332 | 1333 | 46 | 1345 | -172 | 5206 | 1302 | -31 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_2 (mixed, 3 changed) | 2434 | 1464 | 41 | 4973 | 1244 | 44 | 1255 | 0 | 5017 | 1255 | +11 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_4 (exit, 16 changed) | 5303 | 3437 | 75 | 9815 | 2454 | 78 | 2474 | 2580 | 12473 | 3119 | +665 | 2 in / 18 out (17 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_4 (update, 16 changed) | 5303 | 5293 | 75 | 11671 | 2918 | 78 | 2938 | -172 | 11577 | 2895 | -23 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_4 (mixed, 13 changed) | 5303 | 4035 | 68 | 10413 | 2604 | 71 | 2621 | 172 | 10656 | 2664 | +60 | 2 in / 4 out (3 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_6 (exit, 64 changed) | 17467 | 11995 | 215 | 30537 | 7635 | 218 | 7689 | 10836 | 41591 | 10398 | +2763 | 2 in / 66 out (65 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_6 (update, 64 changed) | 17467 | 19419 | 215 | 37961 | 9491 | 218 | 9545 | -172 | 38007 | 9502 | +11 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV/D | 16 | REWRITE_6 (mixed, 51 changed) | 17467 | 14040 | 187 | 32582 | 8146 | 190 | 8193 | 1376 | 34148 | 8537 | +391 | 2 in / 11 out (10 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_2 (exit, 4 changed) | 4435 | 1459 | 193 | 6969 | 1743 | 196 | 1792 | 516 | 7681 | 1921 | +178 | 2 in / 6 out (5 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_2 (update, 4 changed) | 4435 | 1951 | 233 | 7461 | 1866 | 236 | 1925 | -172 | 7525 | 1882 | +16 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_2 (mixed, 3 changed) | 4435 | 1578 | 211 | 7088 | 1772 | 214 | 1826 | 0 | 7302 | 1826 | +54 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_4 (exit, 16 changed) | 10212 | 3711 | 379 | 14998 | 3750 | 384 | 3846 | 2580 | 17962 | 4491 | +741 | 2 in / 18 out (17 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_4 (update, 16 changed) | 10212 | 5679 | 539 | 16966 | 4242 | 544 | 4378 | -172 | 17338 | 4335 | +93 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_4 (mixed, 13 changed) | 10212 | 4372 | 462 | 15659 | 3915 | 467 | 4032 | 172 | 16298 | 4075 | +160 | 2 in / 4 out (3 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_5 (exit, 32 changed) | 18202 | 6787 | 642 | 26064 | 6516 | 647 | 6678 | 5332 | 32043 | 8011 | +1495 | 2 in / 34 out (33 P2TR, 1 P2WPKH) |
-| CCV-c0/D | 16 | REWRITE_5 (update, 32 changed) | 18202 | 10723 | 962 | 30000 | 7500 | 967 | 7742 | -172 | 30795 | 7699 | +199 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| MID/D | 8 | EXIT_1 from the detached tree (owner) | 2091 | 638 | 95 | 3804 | 951 | 98 | 976 | -124 | 3778 | 945 | -6 | 2 in / 2 out (2 P2TR, 0 P2WPKH) |
+| MIN/D | 16 | EXIT_1 (owner) | 3668 | 1175 | 176 | 5918 | 1480 | 179 | 1525 | 0 | 6097 | 1525 | +45 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| MIN/D | 16 | SPLIT | 6683 | 2018 | 339 | 9776 | 2444 | 344 | 2530 | -172 | 9948 | 2487 | +43 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | EXIT_1 (owner) | 1722 | 838 | 37 | 3635 | 909 | 40 | 919 | 0 | 3675 | 919 | +10 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | EXIT_1 (evict) | 1722 | 839 | 37 | 3636 | 909 | 40 | 919 | -396 | 3280 | 820 | -89 | 1 in / 2 out (2 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | EXIT_1 (terminal) | 1722 | 837 | 37 | 3634 | 909 | 40 | 919 | -172 | 3502 | 876 | -33 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | JOIN_2 | 1462 | 679 | 33 | 3216 | 804 | 36 | 813 | -172 | 3080 | 770 | -34 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | JOINK_2 | 3166 | 1461 | 71 | 5702 | 1426 | 74 | 1444 | -296 | 5480 | 1370 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | UPDATE | 1766 | 1016 | 39 | 3857 | 965 | 42 | 975 | -296 | 3603 | 901 | -64 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | EXIT_2 | 3368 | 1677 | 72 | 6120 | 1530 | 75 | 1549 | 48 | 6243 | 1561 | +31 | 2 in / 3 out (3 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | EVICT_SUBTREE_1 | 1968 | 681 | 35 | 3724 | 931 | 38 | 941 | -320 | 3442 | 861 | -70 | 1 in / 3 out (1 P2TR, 2 P2WPKH) |
+| CCV/D | 16 | UPDATE_X | 1773 | 1080 | 40 | 3928 | 982 | 43 | 993 | -296 | 3675 | 919 | -63 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | SPLIT | 3384 | 1610 | 69 | 6069 | 1518 | 72 | 1536 | -296 | 5845 | 1462 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | CLAIM | 3496 | 1626 | 69 | 6197 | 1550 | 72 | 1568 | -296 | 5973 | 1494 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | CLAIM_H | 3504 | 1658 | 70 | 6237 | 1560 | 73 | 1578 | -296 | 6014 | 1504 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | CLAIM_X | 3503 | 1690 | 70 | 6268 | 1567 | 73 | 1586 | -296 | 6045 | 1512 | -55 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | CLAIM_HX | 3511 | 1722 | 71 | 6308 | 1577 | 74 | 1596 | -296 | 6086 | 1522 | -55 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | EXIT_1 (owner) | 4768 | 262 | 37 | 6105 | 1527 | 40 | 1537 | 0 | 6145 | 1537 | +10 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| CCV/S | 32 | EXIT_1 (evict) | 4768 | 263 | 37 | 6106 | 1527 | 40 | 1537 | -396 | 5750 | 1438 | -89 | 1 in / 2 out (2 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | EXIT_1 (terminal) | 4768 | 180 | 37 | 6023 | 1506 | 40 | 1516 | -172 | 5891 | 1473 | -33 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV/S | 32 | JOIN_0 | 4752 | 303 | 36 | 6130 | 1533 | 39 | 1543 | -296 | 5873 | 1469 | -64 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | JOINK_2 | 9394 | 542 | 69 | 11011 | 2753 | 72 | 2771 | -296 | 10787 | 2697 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | UPDATE | 4976 | 483 | 39 | 6534 | 1634 | 42 | 1644 | -296 | 6280 | 1570 | -64 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | EXIT_2 | 9460 | 566 | 72 | 11101 | 2776 | 75 | 2794 | 48 | 11224 | 2806 | +30 | 2 in / 3 out (3 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | UPDATE_X | 4983 | 547 | 40 | 6605 | 1652 | 43 | 1662 | -296 | 6352 | 1588 | -64 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | SPLIT | 9478 | 419 | 69 | 10972 | 2743 | 72 | 2761 | -296 | 10748 | 2687 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | CLAIM | 9590 | 419 | 69 | 11084 | 2771 | 72 | 2789 | -296 | 10860 | 2715 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | CLAIM_H | 9598 | 451 | 70 | 11124 | 2781 | 73 | 2800 | -296 | 10901 | 2726 | -55 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | CLAIM_X | 9597 | 483 | 70 | 11155 | 2789 | 73 | 2807 | -296 | 10932 | 2733 | -56 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/S | 32 | CLAIM_HX | 9605 | 515 | 71 | 11195 | 2799 | 74 | 2818 | -296 | 10973 | 2744 | -55 | 2 in / 1 out (1 P2TR, 0 P2WPKH) |
+| CCV/D | 16 | REWRITE_2 (exit, 4 changed) | 2488 | 1359 | 44 | 4922 | 1231 | 47 | 1243 | 516 | 5485 | 1372 | +141 | 2 in / 6 out (5 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_2 (update, 4 changed) | 2488 | 1823 | 44 | 5386 | 1347 | 47 | 1359 | -172 | 5261 | 1316 | -31 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_2 (mixed, 3 changed) | 2488 | 1464 | 42 | 5027 | 1257 | 45 | 1268 | 0 | 5072 | 1268 | +11 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_4 (exit, 16 changed) | 5477 | 3437 | 76 | 9989 | 2498 | 79 | 2517 | 2580 | 12648 | 3162 | +664 | 2 in / 18 out (17 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_4 (update, 16 changed) | 5477 | 5293 | 76 | 11845 | 2962 | 79 | 2981 | -172 | 11752 | 2938 | -24 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_4 (mixed, 13 changed) | 5477 | 4035 | 69 | 10587 | 2647 | 72 | 2665 | 172 | 10831 | 2708 | +61 | 2 in / 4 out (3 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_6 (exit, 64 changed) | 18121 | 11995 | 216 | 31191 | 7798 | 219 | 7853 | 10836 | 42246 | 10562 | +2764 | 2 in / 66 out (65 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_6 (update, 64 changed) | 18121 | 19419 | 216 | 38615 | 9654 | 219 | 9709 | -172 | 38662 | 9666 | +12 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV/D | 16 | REWRITE_6 (mixed, 51 changed) | 18121 | 14040 | 188 | 33236 | 8309 | 191 | 8357 | 1376 | 34803 | 8701 | +392 | 2 in / 11 out (10 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_2 (exit, 4 changed) | 4706 | 1459 | 194 | 7240 | 1810 | 197 | 1860 | 516 | 7953 | 1989 | +179 | 2 in / 6 out (5 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_2 (update, 4 changed) | 4706 | 1951 | 234 | 7732 | 1933 | 237 | 1993 | -172 | 7797 | 1950 | +17 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_2 (mixed, 3 changed) | 4706 | 1578 | 212 | 7359 | 1840 | 215 | 1894 | 0 | 7574 | 1894 | +54 | 2 in / 3 out (2 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_4 (exit, 16 changed) | 11263 | 3711 | 380 | 16049 | 4013 | 385 | 4109 | 2580 | 19014 | 4754 | +741 | 2 in / 18 out (17 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_4 (update, 16 changed) | 11263 | 5679 | 540 | 18017 | 4505 | 545 | 4641 | -172 | 18390 | 4598 | +93 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_4 (mixed, 13 changed) | 11263 | 4372 | 463 | 16710 | 4178 | 468 | 4295 | 172 | 17350 | 4338 | +160 | 2 in / 4 out (3 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_5 (exit, 32 changed) | 20293 | 6787 | 643 | 28155 | 7039 | 648 | 7201 | 5332 | 34135 | 8534 | +1495 | 2 in / 34 out (33 P2TR, 1 P2WPKH) |
+| CCV-c0/D | 16 | REWRITE_5 (update, 32 changed) | 20293 | 10723 | 963 | 32091 | 8023 | 968 | 8265 | -172 | 32887 | 8222 | +199 | 2 in / 2 out (1 P2TR, 1 P2WPKH) |
 
 ## Per-exit prefix overhead, EXIT_1 (owner), dense D = 16
 
@@ -137,9 +137,9 @@ The witness length prefixes the model omits, for one `EXIT_1` spend in each tier
 | tier | items | prefixes (WU) | prefixes (vB) | model (vB) | measured (vB) |
 |---|---|---|---|---|---|
 | FULL | 39 | 42 | 10.50 | 1020 | 1030 |
-| MID | 167 | 170 | 42.50 | 1355 | 1398 |
-| MIN | 176 | 179 | 44.75 | 1473 | 1518 |
-| CCV | 37 | 40 | 10.00 | 908 | 918 |
+| MID | 167 | 170 | 42.50 | 1356 | 1399 |
+| MIN | 176 | 179 | 44.75 | 1480 | 1525 |
+| CCV | 37 | 40 | 10.00 | 909 | 919 |
 
 ## Cohort transitions per leaf, dense D = 16
 
@@ -150,29 +150,29 @@ The measured transaction divided by the leaves that leave or change (`EVICT_SUBT
 | EVICT_SUBTREE_2 (3 swept) | 3 | 1305 | 435.0 | 431.7 |
 | EVICT_SUBTREE_4 (13 swept) | 13 | 2650 | 203.8 | 202.9 |
 | EVICT_SUBTREE_6 (51 swept) | 51 | 8080 | 158.4 | 158.0 |
-| REWRITE_2 (exit, 4 changed) | 4 | 1467 | 366.8 | 363.8 |
-| REWRITE_2 (update, 4 changed) | 4 | 1411 | 352.8 | 360.5 |
-| REWRITE_2 (mixed, 3 changed) | 3 | 1363 | 454.3 | 450.7 |
-| REWRITE_4 (exit, 16 changed) | 16 | 3215 | 200.9 | 199.7 |
-| REWRITE_4 (update, 16 changed) | 16 | 2991 | 186.9 | 188.4 |
-| REWRITE_4 (mixed, 13 changed) | 13 | 2761 | 212.4 | 211.0 |
-| REWRITE_6 (exit, 64 changed) | 64 | 10447 | 163.2 | 162.4 |
-| REWRITE_6 (update, 64 changed) | 64 | 9551 | 149.2 | 149.0 |
-| REWRITE_6 (mixed, 51 changed) | 51 | 8586 | 168.4 | 167.4 |
-| REWRITE_2 (exit, 4 changed) | 4 | 1358 | 339.5 | 336.5 |
-| REWRITE_2 (update, 4 changed) | 4 | 1302 | 325.5 | 333.2 |
-| REWRITE_2 (mixed, 3 changed) | 3 | 1255 | 418.3 | 414.7 |
-| REWRITE_4 (exit, 16 changed) | 16 | 3119 | 194.9 | 193.7 |
-| REWRITE_4 (update, 16 changed) | 16 | 2895 | 180.9 | 182.4 |
-| REWRITE_4 (mixed, 13 changed) | 13 | 2664 | 204.9 | 203.6 |
-| REWRITE_6 (exit, 64 changed) | 64 | 10398 | 162.5 | 161.6 |
-| REWRITE_6 (update, 64 changed) | 64 | 9502 | 148.5 | 148.3 |
-| REWRITE_6 (mixed, 51 changed) | 51 | 8537 | 167.4 | 166.5 |
-| REWRITE_2 (exit, 4 changed) | 4 | 1921 | 480.2 | 468.0 |
-| REWRITE_2 (update, 4 changed) | 4 | 1882 | 470.5 | 466.5 |
-| REWRITE_2 (mixed, 3 changed) | 3 | 1826 | 608.7 | 590.7 |
-| REWRITE_4 (exit, 16 changed) | 16 | 4491 | 280.7 | 274.7 |
-| REWRITE_4 (update, 16 changed) | 16 | 4335 | 270.9 | 265.1 |
-| REWRITE_4 (mixed, 13 changed) | 13 | 4075 | 313.5 | 304.5 |
-| REWRITE_5 (exit, 32 changed) | 32 | 8011 | 250.3 | 245.3 |
-| REWRITE_5 (update, 32 changed) | 32 | 7699 | 240.6 | 234.4 |
+| REWRITE_2 (exit, 4 changed) | 4 | 1477 | 369.2 | 366.2 |
+| REWRITE_2 (update, 4 changed) | 4 | 1421 | 355.2 | 363.0 |
+| REWRITE_2 (mixed, 3 changed) | 3 | 1373 | 457.7 | 454.0 |
+| REWRITE_4 (exit, 16 changed) | 16 | 3255 | 203.4 | 202.2 |
+| REWRITE_4 (update, 16 changed) | 16 | 3031 | 189.4 | 190.9 |
+| REWRITE_4 (mixed, 13 changed) | 13 | 2801 | 215.5 | 214.1 |
+| REWRITE_6 (exit, 64 changed) | 64 | 10607 | 165.7 | 164.9 |
+| REWRITE_6 (update, 64 changed) | 64 | 9711 | 151.7 | 151.5 |
+| REWRITE_6 (mixed, 51 changed) | 51 | 8746 | 171.5 | 170.5 |
+| REWRITE_2 (exit, 4 changed) | 4 | 1372 | 343.0 | 340.0 |
+| REWRITE_2 (update, 4 changed) | 4 | 1316 | 329.0 | 336.8 |
+| REWRITE_2 (mixed, 3 changed) | 3 | 1268 | 422.7 | 419.0 |
+| REWRITE_4 (exit, 16 changed) | 16 | 3162 | 197.6 | 196.4 |
+| REWRITE_4 (update, 16 changed) | 16 | 2938 | 183.6 | 185.1 |
+| REWRITE_4 (mixed, 13 changed) | 13 | 2708 | 208.3 | 206.9 |
+| REWRITE_6 (exit, 64 changed) | 64 | 10562 | 165.0 | 164.2 |
+| REWRITE_6 (update, 64 changed) | 64 | 9666 | 151.0 | 150.8 |
+| REWRITE_6 (mixed, 51 changed) | 51 | 8701 | 170.6 | 169.7 |
+| REWRITE_2 (exit, 4 changed) | 4 | 1989 | 497.2 | 484.8 |
+| REWRITE_2 (update, 4 changed) | 4 | 1950 | 487.5 | 483.2 |
+| REWRITE_2 (mixed, 3 changed) | 3 | 1894 | 631.3 | 613.3 |
+| REWRITE_4 (exit, 16 changed) | 16 | 4754 | 297.1 | 291.1 |
+| REWRITE_4 (update, 16 changed) | 16 | 4598 | 287.4 | 281.6 |
+| REWRITE_4 (mixed, 13 changed) | 13 | 4338 | 333.7 | 324.7 |
+| REWRITE_5 (exit, 32 changed) | 32 | 8534 | 266.7 | 261.6 |
+| REWRITE_5 (update, 32 changed) | 32 | 8222 | 256.9 | 250.7 |

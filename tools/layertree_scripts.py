@@ -573,41 +573,46 @@ def _carve_body(depth, profile, dust_min=lt.DUST_MIN):
 # OPERATOR_KEY; a leaf is reclaimable when its evictor_key is RECLAIM_KEY.
 # ---------------------------------------------------------------------------
 def merge_script(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=lt.DUST_MIN):
-    """CLAIM^m (R2), or CLAIM^hm with hashlock=True: raise the source's
-    sibling to an absolute amount X, taking the difference from the
-    source. Dense profile only.
+    """CLAIM^m (R2), or CLAIM^hm with hashlock=True: lower the source to an
+    absolute amount Y and give the difference to its sibling. Dense profile
+    only.
 
-    witness (bottom..top) = [dir sc]*(D-1)  left right src_is_left X vsig [preimage] r m
+    witness (bottom..top) = [dir sc]*(D-1)  left right src_is_left Y vsig [preimage] r m
 
     left and right are the two leaves of an aligned pair, its node proven
-    at height 1; src_is_left (empty or 0x01) names the source; X is the
-    target's new amount as le64. The voucher is a signature by
-    src.owner_key over H_voucher_m(tree_id || body(src) || body(tgt) ||
-    X [|| SHA256(preimage)]), checked with OP_CHECKSIGFROMSTACK. The
+    at height 1; src_is_left (empty or 0x01) names the source; Y is the
+    source's new amount as le64. The voucher is a signature by
+    src.owner_key over H_voucher_m(tree_id || body(src) ||
+    Y [|| SHA256(preimage)]), checked with OP_CHECKSIGFROMSTACK. The
     script requires tgt.owner_key == tgt.exit_key == src.exit_key, neither leaf at
     SEQ_FINAL, tgt not reclaimable (when the tree has a RECLAIM_KEY),
-    tgt.amount < X, and a source residual of zero (the position becomes
-    E_0) or at least DUST_MIN. The source's seq does not advance and the
-    target changes in its amount only, so a merge voids no voucher and a
-    replayed or older voucher moves nothing once the target holds X.
+    Y < src.amount, and Y zero (the position becomes E_0) or at least
+    DUST_MIN. Both leaves change in their amounts only, so a merge voids
+    no voucher, and a replayed or older voucher moves nothing once the
+    source holds Y or less.
+
+    What has been paid is recorded in the source. The target's owner can
+    carve the target without the operator and write any body at any
+    amount back into its slot, so nothing about the target can carry that
+    record, and the message does not name the target's body.
     """
     assert len(tree_id) == 32 and depth >= 1
-    s = prologue()                                                   # L R f X v [pre] | m r
+    s = prologue()                                                   # L R f Y v [pre] | m r
     if hashlock:
         s += ["OP_SIZE", 32, "OP_EQUALVERIFY", "OP_SHA256", "OP_TOALTSTACK"]   # | m r ph
-    s += [2, "OP_ROLL", "OP_DUP", "OP_TOALTSTACK",                  # L R X v f | .. f
-          "OP_NOTIF", "OP_2SWAP", "OP_SWAP", "OP_2SWAP", "OP_ENDIF",  # S T X v
+    s += [2, "OP_ROLL", "OP_DUP", "OP_TOALTSTACK",                  # L R Y v f | .. f
+          "OP_NOTIF", "OP_2SWAP", "OP_SWAP", "OP_2SWAP", "OP_ENDIF",  # S T Y v
           3, "OP_PICK", "OP_SIZE", LEAF_LEN, "OP_EQUALVERIFY", "OP_DROP",
           2, "OP_PICK", "OP_SIZE", LEAF_LEN, "OP_EQUALVERIFY", "OP_DROP",
-          "OP_OVER", "OP_SIZE", 8, "OP_EQUALVERIFY", "OP_DROP",      # S T X v (sizes)
-          3, "OP_PICK"] + LEAF_BODY + [3, "OP_PICK"] + LEAF_BODY + ["OP_CAT",
-          2, "OP_PICK", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]      # S T X v (tid||bS||bT||X)
+          "OP_OVER", "OP_SIZE", 8, "OP_EQUALVERIFY", "OP_DROP",      # S T Y v (sizes)
+          3, "OP_PICK"] + LEAF_BODY + [
+          2, "OP_PICK", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]      # S T Y v (tid||bS||Y)
     if hashlock:
         s += ["OP_FROMALTSTACK", "OP_FROMALTSTACK", "OP_SWAP", "OP_TOALTSTACK",  # .. ph | .. f
               "OP_CAT"]
-    s += tagged(VOUCHER_HM_PREFIX if hashlock else VOUCHER_M_PREFIX) + [      # S T X v msg
+    s += tagged(VOUCHER_HM_PREFIX if hashlock else VOUCHER_M_PREFIX) + [      # S T Y v msg
           4, "OP_PICK", OFF_OWNER_KEY, 32, "OP_SUBSTR",
-          "OP_CHECKSIGFROMSTACK", "OP_VERIFY",                       # S T X
+          "OP_CHECKSIGFROMSTACK", "OP_VERIFY",                       # S T Y
           # the target is owned by and exits to the source's exit key (one
           # compare of tgt[8:72] = exit_key||owner_key), and neither leaf is final
           "OP_OVER", OFF_EXIT_KEY, 64, "OP_SUBSTR",
@@ -617,13 +622,12 @@ def merge_script(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=lt.D
     if reclaim_key is not None:
         s += ["OP_OVER", OFF_EVICTOR_KEY, 32, "OP_SUBSTR", reclaim_key,
               "OP_EQUAL", "OP_NOT", "OP_VERIFY"]                     # target not reclaimable
-    s += ["OP_DUP", 2, "OP_PICK", 8, "OP_LEFT", "OP_SUB",            # S T X d   (d = X - tgt.amt)
+    s += [2, "OP_PICK", 8, "OP_LEFT", "OP_OVER", "OP_SUB",           # S T Y d   (d = src.amt - Y; OP_SUB fails below 0)
           "OP_1", "OP_OVER", "OP_LESSTHANOREQUAL", "OP_VERIFY",      # d >= 1
-          3, "OP_PICK", 8, "OP_LEFT", "OP_SWAP", "OP_SUB",           # S T X res
-          "OP_0", "OP_OVER", "OP_LESSTHANOREQUAL", "OP_VERIFY",      # res >= 0
-          "OP_DUP"] + LE64 + [4, "OP_PICK"] + LEAF_BODY + ["OP_CAT",  # S T X res newS
-          2, "OP_PICK", 4, "OP_PICK"] + LEAF_BODY + ["OP_CAT",       # S T X res newS newT
-          3, "OP_ROLL", "OP_DROP", 2, "OP_ROLL", "OP_DROP",          # S T newS newT
+          2, "OP_PICK", 8, "OP_LEFT", "OP_ADD"] + LE64 + [           # S T Y le64(tgt.amt + d)
+          2, "OP_PICK"] + LEAF_BODY + ["OP_CAT",                     # S T Y newT
+          "OP_SWAP", 3, "OP_PICK"] + LEAF_BODY + ["OP_CAT",          # S T newT newS
+          "OP_SWAP",                                                 # S T newS newT
           NODE_PREFIX, 4, "OP_ROLL", 4, "OP_ROLL", 4, "OP_ROLL", 4, "OP_ROLL"]  # P S T newS newT
     s += leaf_acc() + ["OP_ROT"] + leaf_acc() + drain_rule(dust_min) + [   # P S T nT nS
           4, "OP_ROLL"] + leaf_acc() + [                             # P S nT nS oT
@@ -682,7 +686,7 @@ def htlc_success_script(payment_hash, claim_key):
 
 def htlc_timeout_script(cltv_expiry, claim_key):
     """HTLC_TIMEOUT (C.4.1). Witness: <claim_sig>."""
-    assert len(claim_key) == 32
+    assert len(claim_key) == 32 and 0 <= cltv_expiry < 500_000_000
     return [cltv_expiry, "OP_CHECKLOCKTIMEVERIFY", "OP_DROP",
             claim_key, "OP_CHECKSIG"]
 
@@ -850,6 +854,7 @@ def _hash_step(t_depth):
 def evict_subtree_script(depth, height, operator_key):
     """witness (bottom..top) = [dir sc]*(D-h)  leaf_{2^h-1} ... leaf_0  sig  r  m
     (leaf_0 on top; each leaf element is 116 bytes or empty)."""
+    assert 1 <= height <= depth
     s = prologue() + [operator_key, "OP_CHECKSIGVERIFY"]     # ...leaves | m r
     s += ["OP_1", "OP_TOALTSTACK", NODE_PREFIX]               # T          | m r 1
     # fixed post-order program over a complete tree of height h; `d` tracks
@@ -1067,7 +1072,7 @@ def rewrite_machine(height, exit_consent=False, pay=None, reclaim_key=None):
     hoists the constants Z, L and T (and, in the reclaim form, RECLAIM_KEY
     below Z), runs POSTORDER2(height) and drops the constants again. The
     CCV tier runs the same machine with its own `pay`."""
-    assert reclaim_key is None or height >= 1   # R3 pairs positions 2i and 2i+1
+    assert height >= 1
     rk = [] if reclaim_key is None else [reclaim_key]
     s = ["OP_1", "OP_TOALTSTACK"] + rk + [                    #            | m r 1
          lt.EMPTY_LEAF_HASH, LEAF_PREFIX, NODE_PREFIX]        # [rk] Z L T (hoisted constants)
@@ -1102,6 +1107,7 @@ def rewrite_script(depth, height, operator_key, exit_consent=False, reclaim_key=
     requires it, xsig_i only under ^x and only where sig_i is present).
     With reclaim_key this is the reclaim form of 7.9 rule 8 (h >= 1).
     """
+    assert 1 <= height <= depth
     s = prologue() + [operator_key, "OP_CHECKSIGVERIFY"]     # ...blocks | m r
     s += rewrite_machine(height, exit_consent, reclaim_key=reclaim_key)
     s += levels("D", depth, height)
@@ -1151,6 +1157,14 @@ class TreeOptions:
         # claim_m and claim_hm add the merge claims (dense profile).
         self.reclaim_key, self.claim_m, self.claim_hm = reclaim_key, claim_m, claim_hm
 
+    @property
+    def rewrite_consent(self):
+        """Whether REWRITE_h carries exit-key consent (7.9 rule 7). It is
+        derived: UPDATE^x, CLAIM^x or CLAIM^hx forces REWRITE_h^x, so no
+        option set can put a plain REWRITE_h beside them. rewrite_x only
+        adds consent to a tree that has none of the three."""
+        return self.rewrite_x or self.update_x or self.claim_x or self.claim_hx
+
     def at_depth(self, depth):
         """Ordered dict name -> token list: the set compiled for depth `depth`.
         The reference members come first in all_scripts' order, then the
@@ -1180,18 +1194,18 @@ class TreeOptions:
                     out[name] = merge_script(depth, self.tree_id, hashlock=hl,
                                              reclaim_key=self.reclaim_key, dust_min=self.dust_min)
             for h in self.evict_heights:
-                if h <= depth:
+                if 1 <= h <= depth:
                     out[f"EVICT_SUBTREE_{h}"] = evict_subtree_script(depth, h, op)
             rk = self.reclaim_key
             r = "R" if rk is not None else ""
+            x = self.rewrite_consent
             for h in self.rewrite_heights:
-                if h <= depth and (rk is None or h >= 1):
-                    out[f"REWRITE_{r}{'_' if r else ''}{h}"] = rewrite_script(depth, h, op, reclaim_key=rk)
-                    if self.rewrite_x:
-                        out[f"REWRITE_X{r}_{h}"] = rewrite_script(depth, h, op, exit_consent=True,
-                                                                 reclaim_key=rk)
+                if 1 <= h <= depth:
+                    tag = f"{'X' if x else ''}{r}"
+                    name = f"REWRITE_{tag}_{h}" if tag else f"REWRITE_{h}"
+                    out[name] = rewrite_script(depth, h, op, exit_consent=x, reclaim_key=rk)
             for h in self.detach_heights:
-                if h < depth:
+                if 1 <= h < depth:
                     out[f"DETACH_{h}"] = detach_script(depth, h, op, self.taptree_root(h))
         return out
 
@@ -1211,6 +1225,7 @@ def detached_taptree_root(height, operator_key, tree_id, options=None):
     rewrites or detaches passes its TreeOptions, and the child keeps every
     one that fits depth h. The detached tree inherits tree_id, so vouchers
     against its leaves survive the detach."""
+    assert height >= 1
     if options is None:
         options = TreeOptions(operator_key, tree_id)
     assert options.operator_key == operator_key and options.tree_id == tree_id
@@ -1222,7 +1237,7 @@ def detach_script(depth, height, operator_key, m_h):
 
     m_h is the parent's option set compiled at depth h (7.10 rule 3),
     from detached_taptree_root or TreeOptions.taptree_root."""
-    assert len(m_h) == 32
+    assert len(m_h) == 32 and 1 <= height < depth
     e_h = lt.empty_node(height)[0]
     s = prologue() + [operator_key, "OP_CHECKSIGVERIFY"]     # R_h sum8          | m r
     s += ["OP_SIZE", 8, "OP_EQUALVERIFY",

@@ -2,11 +2,13 @@ package msg
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 
 	"github.com/btcsuite/btcd/wire"
 	"github.com/lightningnetwork/lnd/tlv"
+	"github.com/roasbeef/layertree/script"
 	"github.com/roasbeef/layertree/tree"
 )
 
@@ -128,86 +130,232 @@ func (j *JoinOffer) Encode(w io.Writer) error {
 }
 
 // Decode deserializes a join offer from a TLV stream produced by Encode.
-// It reads at most maxJoinOfferLen bytes of r.
-//
-// The optional path records are detected by their backing slices: a
-// variable-length record that was present leaves a non-nil slice (even an
-// empty one), an absent record leaves nil. tlv.Stream.DecodeWithParsedTypes
-// would report presence directly, but it buffers every unknown record at
-// its declared length before reading it, which is the allocation this
-// decoder must not make.
+// It reads at most maxJoinOfferLen bytes of r, zeros j on entry, and requires
+// every mandatory record (only SubtreePath is optional, omitted on a
+// single-leaf join).
 func (j *JoinOffer) Decode(r io.Reader) error {
+	*j = JoinOffer{}
 	var (
-		taptreeRoot, rootHash                [32]byte
-		total                                uint64
-		newNode                              tree.Node
+		tmp                                  JoinOffer
 		subtreeBytes, graftBytes, unsignedTx []byte
 	)
 
 	records := []tlv.Record{
-		tlv.MakePrimitiveRecord(TypeJoinTaptreeRoot, &taptreeRoot),
-		tlv.MakePrimitiveRecord(TypeJoinRootHash, &rootHash),
-		tlv.MakePrimitiveRecord(TypeJoinTotal, &total),
-		leafRecord(TypeJoinLeaf, &j.Leaf),
+		tlv.MakePrimitiveRecord(TypeJoinTaptreeRoot, &tmp.TaptreeRoot),
+		tlv.MakePrimitiveRecord(TypeJoinRootHash, &tmp.RootHash),
+		tlv.MakePrimitiveRecord(TypeJoinTotal, &tmp.Total),
+		leafRecord(TypeJoinLeaf, &tmp.Leaf),
 		boundedVarBytes(TypeJoinSubtreePath, &subtreeBytes, maxProofLen),
 		boundedVarBytes(TypeJoinGraftPath, &graftBytes, maxProofLen),
-		nodeRecord(TypeJoinNewNode, &newNode),
+		nodeRecord(TypeJoinNewNode, &tmp.NewNode),
 		boundedVarBytes(TypeJoinUnsignedTx, &unsignedTx, maxTxLen),
 	}
 
-	if err := decodeLimited(r, maxJoinOfferLen, records); err != nil {
+	err := decodeChan(
+		r, maxJoinOfferLen, "JoinOffer", records, TypeJoinSubtreePath,
+	)
+	if err != nil {
 		return err
 	}
+	if tmp.Total >= tree.MaxSum {
+		return fmt.Errorf("msg: join offer total %d is not below 2^51",
+			tmp.Total)
+	}
+	tmp.UnsignedTx = unsignedTx
 
-	j.TaptreeRoot = taptreeRoot
-	j.RootHash = rootHash
-	j.Total = total
-	j.NewNode = newNode
-	j.UnsignedTx = unsignedTx
-
-	j.SubtreePath = nil
 	if subtreeBytes != nil {
 		p := &Proof{}
 		if err := p.Decode(bytes.NewReader(subtreeBytes)); err != nil {
 			return fmt.Errorf("msg: decoding subtree path: %w", err)
 		}
-		j.SubtreePath = p
+		tmp.SubtreePath = p
 	}
 
-	j.GraftPath = nil
-	if graftBytes != nil {
-		p := &Proof{}
-		if err := p.Decode(bytes.NewReader(graftBytes)); err != nil {
-			return fmt.Errorf("msg: decoding graft path: %w", err)
-		}
-		j.GraftPath = p
+	p := &Proof{}
+	if err := p.Decode(bytes.NewReader(graftBytes)); err != nil {
+		return fmt.Errorf("msg: decoding graft path: %w", err)
 	}
+	tmp.GraftPath = p
 
+	*j = tmp
 	return nil
 }
 
+type joinVerifyConfig struct {
+	optionDepth int
+	ccv         bool
+	c0          bool
+	sparse      bool
+	hasOptionsM bool
+	optionsM    [32]byte
+}
+
+// VerifyOption configures tier, profile and depth checks in
+// JoinOffer.VerifyMember.
+type VerifyOption func(*joinVerifyConfig) error
+
+// WithCCV checks output 0 against TREE_SPK_CCV(r', m) for CCV and CCV0 trees
+// (spec 4.6, 6.3).
+func WithCCV() VerifyOption {
+	return func(c *joinVerifyConfig) error {
+		c.ccv = true
+		return nil
+	}
+}
+
+// WithC0 enables 0xC0 tier checks (MidTierMaxSum and, in sparse mode,
+// Leaf.PosLoMinimal, spec 4.5).
+func WithC0() VerifyOption {
+	return func(c *joinVerifyConfig) error {
+		c.c0 = true
+		return nil
+	}
+}
+
+// WithSparse enables sparse-profile join checks (height-0 single-leaf graft
+// at the leaf's derived position, spec 5.4, 7.3).
+func WithSparse() VerifyOption {
+	return func(c *joinVerifyConfig) error {
+		c.sparse = true
+		return nil
+	}
+}
+
+// WithTreeOptions configures depth, tier, numerics, profile and expected
+// taptree root directly from one of the script.*TreeOptions types.
+func WithTreeOptions(depth int, treeOpts any) VerifyOption {
+	return func(c *joinVerifyConfig) error {
+		if depth < 1 || depth > int(MaxProofDepth) {
+			return fmt.Errorf("msg: depth %d out of range [1, %d]",
+				depth, MaxProofDepth)
+		}
+		c.optionDepth = depth
+		c.hasOptionsM = true
+		switch o := treeOpts.(type) {
+		case script.FullTreeOptions:
+			c.sparse = o.Sparse
+			c.optionsM = o.TapTreeRoot(depth)
+		case *script.FullTreeOptions:
+			if o == nil {
+				return errors.New("msg: nil FullTreeOptions")
+			}
+			c.sparse = o.Sparse
+			c.optionsM = o.TapTreeRoot(depth)
+		case script.MidTreeOptions:
+			c.c0 = true
+			c.sparse = o.Sparse
+			c.optionsM = o.TapTreeRoot(depth)
+		case *script.MidTreeOptions:
+			if o == nil {
+				return errors.New("msg: nil MidTreeOptions")
+			}
+			c.c0 = true
+			c.sparse = o.Sparse
+			c.optionsM = o.TapTreeRoot(depth)
+		case script.MinTreeOptions:
+			c.c0 = true
+			c.optionsM = o.TapTreeRoot(depth)
+		case *script.MinTreeOptions:
+			if o == nil {
+				return errors.New("msg: nil MinTreeOptions")
+			}
+			c.c0 = true
+			c.optionsM = o.TapTreeRoot(depth)
+		case script.CCVTreeOptions:
+			c.ccv = true
+			c.c0 = o.C0
+			c.sparse = o.Sparse
+			c.optionsM = o.TapTreeRoot(depth)
+		case *script.CCVTreeOptions:
+			if o == nil {
+				return errors.New("msg: nil CCVTreeOptions")
+			}
+			c.ccv = true
+			c.c0 = o.C0
+			c.sparse = o.Sparse
+			c.optionsM = o.TapTreeRoot(depth)
+		default:
+			return fmt.Errorf("msg: unsupported tree options %T",
+				treeOpts)
+		}
+		return nil
+	}
+}
+
 // VerifyMember performs the checks of spec 9.2 step 3 that the message
-// alone supports: (b) and (c), that the member's leaf folds up (via
-// SubtreePath, which must have exactly GraftPath.Height levels, or directly
-// if it is nil and the graft is at height 0) to NewNode, that GraftPath folds
-// the empty node it replaces up to the pre-graft root (RootHash, Total),
-// and that the post-graft root r' carries the sum Total + NewNode.Sum,
-// every addition checked; and (d), that UnsignedTx parses and its output 0
-// is TREE_SPK(r', m) holding that sum, which is what makes a self-funding
-// member's input safe to sign (9.2 step 3(f)). Step 3(a), that input 0
-// spends an unspent TREE_SPK(RootHash, m) holding Total, needs the chain:
-// the offer carries the outpoint only inside the transaction, so the
-// caller looks it up and compares. Signatures are not checked.
+// alone supports: that Leaf satisfies spec 5.2 (and 0xC0 sparse/sum bounds
+// when configured), that the member's leaf folds up (via SubtreePath, which
+// must have exactly GraftPath.Height levels, or directly if it is nil and the
+// graft is at height 0) to NewNode, that GraftPath folds the empty node it
+// replaces up to the pre-graft root (RootHash, Total), and that UnsignedTx
+// parses with output 0 paying TREE_SPK(r', m) (or TREE_SPK_CCV(r', m) with
+// WithCCV / CCVTreeOptions) holding Total + NewNode.Sum.
+//
+// expectedDepth is the depth D the member knows the tree to have, never one
+// taken from the offer: a path of another length proves a position no script
+// of the tree can spend (Script.short_proof_strands in formal/).
 //
 // On success it returns the post-graft root.
-func (j *JoinOffer) VerifyMember(expectedM [32]byte) (tree.Node, error) {
+func (j *JoinOffer) VerifyMember(expectedM [32]byte, expectedDepth uint8,
+	opts ...VerifyOption) (tree.Node, error) {
+
+	var cfg joinVerifyConfig
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(&cfg); err != nil {
+			return tree.Node{}, err
+		}
+	}
+	if cfg.hasOptionsM && expectedM != cfg.optionsM {
+		return tree.Node{}, errors.New("msg: expectedM does not match " +
+			"the supplied tree options")
+	}
 	if j.TaptreeRoot != expectedM {
 		return tree.Node{}, fmt.Errorf("msg: join offer's taptree root " +
 			"is not the expected m")
 	}
+	if err := j.Leaf.Validate(); err != nil {
+		return tree.Node{}, fmt.Errorf("msg: member leaf: %w", err)
+	}
 	if j.GraftPath == nil {
 		return tree.Node{}, fmt.Errorf("msg: join offer is missing " +
 			"its graft path")
+	}
+	if j.GraftPath.Depth == 0 || j.GraftPath.Depth > MaxProofDepth {
+		return tree.Node{}, fmt.Errorf("msg: graft path depth %d out "+
+			"of range [1, %d]", j.GraftPath.Depth, MaxProofDepth)
+	}
+	if j.GraftPath.Depth != expectedDepth {
+		return tree.Node{}, fmt.Errorf("msg: graft path depth %d != "+
+			"expected %d", j.GraftPath.Depth, expectedDepth)
+	}
+	if cfg.optionDepth != 0 && cfg.optionDepth != int(expectedDepth) {
+		return tree.Node{}, fmt.Errorf("msg: tree options are for "+
+			"depth %d, not %d", cfg.optionDepth, expectedDepth)
+	}
+	if j.Total >= tree.MaxSum {
+		return tree.Node{}, fmt.Errorf("msg: pre-graft total %d is "+
+			"not below 2^51", j.Total)
+	}
+
+	depth := int(j.GraftPath.Depth)
+	if cfg.sparse {
+		if j.GraftPath.Height != 0 || j.SubtreePath != nil {
+			return tree.Node{}, errors.New("msg: sparse join must " +
+				"graft a single leaf at height 0")
+		}
+		if want := j.Leaf.Position(depth); j.GraftPath.Position != want {
+			return tree.Node{}, fmt.Errorf("msg: sparse leaf "+
+				"derives position %d, graft path is at %d",
+				want, j.GraftPath.Position)
+		}
+		if cfg.c0 && !j.Leaf.PosLoMinimal(depth) {
+			return tree.Node{}, fmt.Errorf("msg: sparse leaf does "+
+				"not have a minimal pos_lo at depth %d "+
+				"(spec 4.5)", depth)
+		}
 	}
 
 	// 9.2 step 3(c): the subtree path must have exactly h levels, h being
@@ -236,7 +384,7 @@ func (j *JoinOffer) VerifyMember(expectedM [32]byte) (tree.Node, error) {
 	leafNode := j.Leaf.Node()
 	switch {
 	case j.SubtreePath != nil:
-		if !j.SubtreePath.Verify(leafNode, j.NewNode) {
+		if !j.SubtreePath.Verify(leafNode, j.NewNode, j.GraftPath.Height, 0) {
 			return tree.Node{}, fmt.Errorf("msg: member leaf " +
 				"does not fold to the grafted subtree root")
 		}
@@ -250,7 +398,9 @@ func (j *JoinOffer) VerifyMember(expectedM [32]byte) (tree.Node, error) {
 	// pre-graft root (RootHash, Total).
 	preGraftRoot := tree.Node{Hash: j.RootHash, Sum: j.Total}
 	emptyNode := tree.EmptyNode(int(j.GraftPath.Height))
-	if !j.GraftPath.Verify(emptyNode, preGraftRoot) {
+	if !j.GraftPath.Verify(
+		emptyNode, preGraftRoot, j.GraftPath.Depth, j.GraftPath.Height,
+	) {
 		return tree.Node{}, fmt.Errorf("msg: graft path does not " +
 			"fold the empty node to the pre-graft root")
 	}
@@ -274,6 +424,17 @@ func (j *JoinOffer) VerifyMember(expectedM [32]byte) (tree.Node, error) {
 			"total %d + new node sum %d", newRoot.Sum, j.Total,
 			j.NewNode.Sum)
 	}
+	if newRoot.Sum >= tree.MaxSum {
+		return tree.Node{}, fmt.Errorf("msg: new root sum %d is not "+
+			"below 2^51", newRoot.Sum)
+	}
+	if cfg.c0 && (j.Total > tree.MidTierMaxSum ||
+		newRoot.Sum > tree.MidTierMaxSum) {
+
+		return tree.Node{}, fmt.Errorf("msg: tree total %d exceeds "+
+			"the 0xC0 cap %d (spec 4.5)", newRoot.Sum,
+			tree.MidTierMaxSum)
+	}
 
 	// 9.2 step 3(d): output 0 of the unsigned transaction recreates the
 	// tree under r' and m with the whole new total, so the only thing
@@ -291,15 +452,20 @@ func (j *JoinOffer) VerifyMember(expectedM [32]byte) (tree.Node, error) {
 		return tree.Node{}, fmt.Errorf("msg: unsigned tx has no " +
 			"inputs or no outputs")
 	}
-	wantSPK, err := tree.ScriptPubKey(newRoot.Hash, expectedM)
+	var wantSPK []byte
+	if cfg.ccv {
+		wantSPK, err = tree.CCVScriptPubKey(newRoot.Hash, expectedM)
+	} else {
+		wantSPK, err = tree.ScriptPubKey(newRoot.Hash, expectedM)
+	}
 	if err != nil {
 		return tree.Node{}, err
 	}
 	out0 := tx.TxOut[0]
 	if !bytes.Equal(out0.PkScript, wantSPK) || out0.Value != int64(newRoot.Sum) {
 		return tree.Node{}, fmt.Errorf("msg: unsigned tx output 0 is "+
-			"not TREE_SPK(r', m) holding %d (spec 9.2 step 3(d))",
-			newRoot.Sum)
+			"not the expected tree output holding %d "+
+			"(spec 9.2 step 3(d))", newRoot.Sum)
 	}
 
 	return newRoot, nil

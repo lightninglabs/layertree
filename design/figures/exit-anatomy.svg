@@ -253,8 +253,8 @@ z
    </g>
    <g id="patch_15">
     <path d="M 312.074446 135.36 
-L 351.753646 135.36 
-L 351.753646 149.76 
+L 351.892385 135.36 
+L 351.892385 149.76 
 L 312.074446 149.76 
 z
 " clip-path="url(#p1a6e7451e2)" style="fill: #184f95"/>
@@ -317,8 +317,8 @@ z
    </g>
    <g id="patch_23">
     <path d="M 315.311677 175.68 
-L 393.167077 175.68 
-L 393.167077 190.08 
+L 393.259569 175.68 
+L 393.259569 190.08 
 L 315.311677 190.08 
 z
 " clip-path="url(#p1a6e7451e2)" style="fill: #184f95"/>
@@ -349,8 +349,8 @@ z
    </g>
    <g id="patch_27">
     <path d="M 319.866923 195.84 
-L 404.034923 195.84 
-L 404.034923 210.24 
+L 404.682369 195.84 
+L 404.682369 210.24 
 L 319.866923 210.24 
 z
 " clip-path="url(#p1a6e7451e2)" style="fill: #184f95"/>
@@ -410,16 +410,16 @@ L 267.84 72
     <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="342.319138" y="124.633575" transform="rotate(-0 342.319138 124.633575)">762</text>
    </g>
    <g id="text_19">
-    <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="355.823015" y="144.793575" transform="rotate(-0 355.823015 144.793575)">908</text>
+    <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="355.915508" y="144.793575" transform="rotate(-0 355.915508 144.793575)">909</text>
    </g>
    <g id="text_20">
     <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="366.182154" y="164.953575" transform="rotate(-0 366.182154 164.953575)">1,020</text>
    </g>
    <g id="text_21">
-    <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="397.167077" y="185.113575" transform="rotate(-0 397.167077 185.113575)">1,355</text>
+    <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="397.259569" y="185.113575" transform="rotate(-0 397.259569 185.113575)">1,356</text>
    </g>
    <g id="text_22">
-    <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="408.081169" y="205.273575" transform="rotate(-0 408.081169 205.273575)">1,473</text>
+    <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="408.728615" y="205.273575" transform="rotate(-0 408.728615 205.273575)">1,480</text>
    </g>
    <g id="text_23">
     <text style="font-size: 8.64px; font-family: 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="423.249908" y="225.433575" transform="rotate(-0 423.249908 225.433575)">1,637</text>

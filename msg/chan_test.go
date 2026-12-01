@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"reflect"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/btcsuite/btcd/wire"
 	"github.com/lightningnetwork/lnd/tlv"
 	"github.com/roasbeef/layertree/script"
+	"github.com/roasbeef/layertree/tree"
 )
 
 // chanMessage is the Encode/Decode pair every channel message implements.
@@ -25,13 +27,15 @@ type chanMessage interface {
 }
 
 func testOpen() *ChanOpen {
-	priv, _ := btcec.PrivKeyFromBytes([]byte("channel-leaf P_chan test key 32b"))
-	var pChan [32]byte
-	copy(pChan[:], schnorr.SerializePubKey(priv.PubKey()))
+	privP, _ := btcec.PrivKeyFromBytes([]byte("channel-leaf P_chan test key 32b"))
+	privO, _ := btcec.PrivKeyFromBytes([]byte("channel-leaf owner! test key 32b"))
+	var pChan, ownerKey [32]byte
+	copy(pChan[:], schnorr.SerializePubKey(privP.PubKey()))
+	copy(ownerKey[:], schnorr.SerializePubKey(privO.PubKey()))
 
 	return &ChanOpen{
 		TreeID:     [32]byte{1},
-		OwnerKey:   [32]byte{2},
+		OwnerKey:   ownerKey,
 		Nonce:      7,
 		PChan:      pChan,
 		Capacity:   1_000_000,
@@ -41,6 +45,15 @@ func testOpen() *ChanOpen {
 		EvictAfter: 0,
 		DustChan:   DustP2TR,
 	}
+}
+
+func testPubNonce() [PubNonceLen]byte {
+	_, pub1 := btcec.PrivKeyFromBytes([]byte("channel-leaf test nonce point 1!"))
+	_, pub2 := btcec.PrivKeyFromBytes([]byte("channel-leaf test nonce point 2!"))
+	var nonce [PubNonceLen]byte
+	copy(nonce[:33], pub1.SerializeCompressed())
+	copy(nonce[33:], pub2.SerializeCompressed())
+	return nonce
 }
 
 func TestChanMessagesRoundTrip(t *testing.T) {
@@ -61,8 +74,11 @@ func TestChanMessagesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sig := &StateSig{ChanID: id, StateNum: 5, Role: RoleUpdate}
-	sig.PartialSig[0], sig.NextNonce[65] = 0x11, 0x22
+	sig := &StateSig{
+		ChanID: id, StateNum: 5, Role: RoleUpdate,
+		NextNonce: testPubNonce(),
+	}
+	sig.PartialSig[0] = 0x11
 
 	cases := []struct {
 		name    string
@@ -147,8 +163,10 @@ func TestChanMessageValidation(t *testing.T) {
 
 	// A state pays out at most the capacity, the remainder being the
 	// anchor's value (C.3.4).
-	st := &StateProposal{StateNum: 1, BalanceU: 500_000, BalanceV: 400_000,
-		Htlcs: []Htlc{{Amount: 100_000}}}
+	id := open.ChanID()
+	st := &StateProposal{ChanID: id, StateNum: 1, BalanceU: 500_000,
+		BalanceV: 400_000, Htlcs: []Htlc{{ID: 1, Amount: 100_000,
+			CltvExpiry: 800_300}}}
 	if err := st.Validate(open, script.ModeC2); err != nil {
 		t.Errorf("valid state rejected: %v", err)
 	}
@@ -163,8 +181,8 @@ func TestChanMessageValidation(t *testing.T) {
 	if st.Validate(open, script.ModeC2) == nil {
 		t.Error("overflowing state accepted")
 	}
-	if (&StateProposal{StateNum: 0, BalanceU: open.Capacity}).Validate(
-		open, script.ModeC2) == nil {
+	if (&StateProposal{ChanID: id, StateNum: 0,
+		BalanceU: open.Capacity}).Validate(open, script.ModeC2) == nil {
 
 		t.Error("state 0 accepted")
 	}
@@ -172,8 +190,8 @@ func TestChanMessageValidation(t *testing.T) {
 	// C.3.4: a sub-dust balance or HTLC output is not a settlement output.
 	// It is omitted, which is a zero balance, and its value is the
 	// anchor's.
-	dust := &StateProposal{StateNum: 1, BalanceU: open.Capacity - 329,
-		BalanceV: 329}
+	dust := &StateProposal{ChanID: id, StateNum: 1,
+		BalanceU: open.Capacity - 329, BalanceV: 329}
 	if dust.Validate(open, script.ModeC2) == nil {
 		t.Error("state with a 329-sat balance output accepted")
 	}
@@ -185,12 +203,12 @@ func TestChanMessageValidation(t *testing.T) {
 	if a, _ := dust.Anchor(open.Capacity); a != 329 {
 		t.Errorf("anchor carries %d, want the trimmed 329", a)
 	}
-	dust.Htlcs = []Htlc{{Amount: 200}}
+	dust.Htlcs = []Htlc{{ID: 1, Amount: 200, CltvExpiry: 800_300}}
 	dust.BalanceU -= 200
 	if dust.Validate(open, script.ModeC2) == nil {
 		t.Error("state with a 200-sat HTLC output accepted")
 	}
-	single := &StateProposal{StateNum: 1, BalanceU: open.Capacity}
+	single := &StateProposal{ChanID: id, StateNum: 1, BalanceU: open.Capacity}
 	if err := single.Validate(open, script.ModeC2); err != nil {
 		t.Errorf("single-funded state 1 rejected: %v", err)
 	}
@@ -198,10 +216,12 @@ func TestChanMessageValidation(t *testing.T) {
 	// C.7: under 0xC0 a settlement collation must fit 488 bytes, so at
 	// most seven HTLC outputs beside two balance outputs; FULL has no
 	// such limit.
-	wide := &StateProposal{StateNum: 1, BalanceU: open.Capacity - 9_000,
-		BalanceV: 1_000}
-	for range 8 {
-		wide.Htlcs = append(wide.Htlcs, Htlc{Amount: 1_000})
+	wide := &StateProposal{ChanID: id, StateNum: 1,
+		BalanceU: open.Capacity - 9_000, BalanceV: 1_000}
+	for i := range 8 {
+		wide.Htlcs = append(wide.Htlcs, Htlc{
+			ID: uint64(i + 1), Amount: 1_000, CltvExpiry: 800_300,
+		})
 	}
 	if n := wide.SettleCollationLen(); n != 156+43*8 {
 		t.Errorf("collation of 8 HTLCs is %d bytes, want %d", n, 156+43*8)
@@ -223,9 +243,12 @@ func TestChanMessageValidation(t *testing.T) {
 	// A zero balance is an omitted output (C.3.4), so eight HTLC outputs
 	// beside one balance collate to 70 + 43*9 = 457 bytes and fit 0xC0
 	// (design/audit/go.md G7a).
-	lone := &StateProposal{StateNum: 1, BalanceU: open.Capacity - 8_000}
-	for range 8 {
-		lone.Htlcs = append(lone.Htlcs, Htlc{Amount: 1_000})
+	lone := &StateProposal{ChanID: id, StateNum: 1,
+		BalanceU: open.Capacity - 8_000}
+	for i := range 8 {
+		lone.Htlcs = append(lone.Htlcs, Htlc{
+			ID: uint64(i + 1), Amount: 1_000, CltvExpiry: 800_300,
+		})
 	}
 	if n := lone.SettleCollationLen(); n != 457 {
 		t.Errorf("collation of one balance and 8 HTLCs is %d bytes, "+
@@ -235,7 +258,9 @@ func TestChanMessageValidation(t *testing.T) {
 		t.Errorf("single-balance state with eight HTLC outputs "+
 			"rejected under 0xC0: %v", err)
 	}
-	lone.Htlcs = append(lone.Htlcs, Htlc{Amount: 1_000})
+	lone.Htlcs = append(lone.Htlcs, Htlc{
+		ID: 9, Amount: 1_000, CltvExpiry: 800_300,
+	})
 	lone.BalanceU -= 1_000
 	if lone.Validate(open, script.ModeC0) == nil {
 		t.Error("single-balance state with nine HTLC outputs (500 " +
@@ -330,17 +355,19 @@ func TestSigningRoundOrder(t *testing.T) {
 		return &StateSig{ChanID: id, StateNum: 2, Role: role}
 	}
 
-	r := &SigningRound{ChanID: id, StateNum: 2}
-	if err := r.Send(mk(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
+	r := &SigningRound{
+		ChanID: id, StateNum: 2, Journal: testJournal(t),
+	}
+	if err := r.Send(mk(RoleUpdate), testUse(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
 		t.Errorf("update sent first: %v", err)
 	}
-	if err := r.Send(mk(RoleSettle)); err != nil {
+	if err := r.Send(mk(RoleSettle), testUse(RoleSettle)); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Receive(mk(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
 		t.Errorf("update received before settle: %v", err)
 	}
-	if err := r.Send(mk(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
+	if err := r.Send(mk(RoleUpdate), testUse(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
 		t.Errorf("update sent before the counterparty's settle: %v", err)
 	}
 	if err := r.Receive(mk(RoleSettle)); err != nil {
@@ -349,7 +376,7 @@ func TestSigningRoundOrder(t *testing.T) {
 	if r.Complete() {
 		t.Error("complete without update signatures")
 	}
-	if err := r.Send(mk(RoleUpdate)); err != nil {
+	if err := r.Send(mk(RoleUpdate), testUse(RoleUpdate)); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Receive(mk(RoleUpdate)); err != nil {
@@ -435,6 +462,10 @@ func TestChanDecodeRejectsOversizedRecords(t *testing.T) {
 	// can carry and refuses one more.
 	full := &StateProposal{ChanID: [32]byte{1}, StateNum: 1,
 		Htlcs: make([]Htlc, maxStateHtlcs)}
+	for i := range full.Htlcs {
+		full.Htlcs[i].ID = uint64(i + 1)
+		full.Htlcs[i].CltvExpiry = 800_000
+	}
 	var buf bytes.Buffer
 	if err := full.Encode(&buf); err != nil {
 		t.Fatal(err)
@@ -442,7 +473,9 @@ func TestChanDecodeRejectsOversizedRecords(t *testing.T) {
 	if err := (&StateProposal{}).Decode(&buf); err != nil {
 		t.Errorf("state with %d HTLCs rejected: %v", maxStateHtlcs, err)
 	}
-	full.Htlcs = append(full.Htlcs, Htlc{})
+	full.Htlcs = append(full.Htlcs, Htlc{
+		ID: uint64(maxStateHtlcs + 1), CltvExpiry: 800_000,
+	})
 	buf.Reset()
 	if err := full.Encode(&buf); err != nil {
 		t.Fatal(err)
@@ -489,7 +522,9 @@ func TestChanDecodeRequiresMandatoryRecords(t *testing.T) {
 		"ChanOpen": open,
 		"StateProposal": &StateProposal{ChanID: id, StateNum: 1,
 			BalanceU: open.Capacity},
-		"StateSig": &StateSig{ChanID: id, StateNum: 1},
+		"StateSig": &StateSig{
+			ChanID: id, StateNum: 1, NextNonce: testPubNonce(),
+		},
 		"HtlcAdd": &HtlcAdd{ChanID: id, Htlc: Htlc{ID: 1, Amount: 1_000,
 			CltvExpiry: 800_000}},
 		"HtlcFulfill": &HtlcFulfill{ChanID: id, HtlcID: 1},
@@ -559,7 +594,7 @@ func TestRebindAnnounceStateRange(t *testing.T) {
 	op := wire.OutPoint{Hash: [32]byte{0xaa}, Index: 3}
 	boundAt := func(lockTime uint32) []byte {
 		tx := wire.NewMsgTx(script.ChanTxVersion)
-		tx.AddTxIn(wire.NewTxIn(&op, nil, nil))
+		tx.AddTxIn(wire.NewTxIn(&op, nil, wire.TxWitness{make([]byte, 64)}))
 		tx.LockTime = lockTime
 		var buf bytes.Buffer
 		if err := tx.Serialize(&buf); err != nil {
@@ -578,9 +613,9 @@ func TestRebindAnnounceStateRange(t *testing.T) {
 		{"wrapped to lock time 5", wrapped, boundAt(5), false},
 		{"wrapped, no tx", wrapped, nil, false},
 		{"state 0", 0, boundAt(script.ChanStateBase), false},
-		{"above ChanMaxState", script.ChanMaxState + 1, nil, false},
-		{"ChanMaxState", script.ChanMaxState,
-			boundAt(script.ChanStateBase + script.ChanMaxState), true},
+		{"above MaxChanState", MaxChanState + 1, nil, false},
+		{"MaxChanState", MaxChanState,
+			boundAt(script.ChanStateBase + MaxChanState), true},
 	}
 	for _, tc := range cases {
 		a := &RebindAnnounce{Outpoint: op, StateNum: tc.state,
@@ -595,6 +630,342 @@ func TestRebindAnnounceStateRange(t *testing.T) {
 		}
 		if !tc.ok && err == nil {
 			t.Errorf("%s accepted", tc.name)
+		}
+	}
+}
+
+// TestChanHtlcCltvHeightDomain verifies LT-VULN-02: timestamp-domain
+// cltv_expiry (>= 500,000,000) is rejected by HtlcAdd.Decode,
+// HtlcAdd.CheckDeadline, StateProposal.Decode and StateProposal.Validate.
+func TestChanHtlcCltvHeightDomain(t *testing.T) {
+	open := testOpen()
+	id := open.ChanID()
+
+	for _, badCltv := range []uint32{
+		script.ChanStateBase, script.ChanStateBase + 1, math.MaxUint32,
+	} {
+		add := &HtlcAdd{ChanID: id, Htlc: Htlc{
+			ID: 1, Amount: 10_000, CltvExpiry: badCltv,
+		}}
+		if err := add.CheckDeadline(800_000, 0, 221); err == nil {
+			t.Fatalf("CheckDeadline accepted timestamp cltv_expiry %d", badCltv)
+		}
+		var buf bytes.Buffer
+		if err := add.Encode(&buf); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&HtlcAdd{}).Decode(&buf); err == nil {
+			t.Fatalf("HtlcAdd.Decode accepted timestamp cltv_expiry %d", badCltv)
+		}
+
+		st := &StateProposal{
+			ChanID: id, StateNum: 1, BalanceU: 990_000,
+			Htlcs: []Htlc{{ID: 1, Amount: 10_000, CltvExpiry: badCltv}},
+		}
+		if err := st.Validate(open, script.ModeC2); err == nil {
+			t.Fatalf("StateProposal.Validate accepted timestamp cltv_expiry %d",
+				badCltv)
+		}
+		buf.Reset()
+		if err := st.Encode(&buf); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&StateProposal{}).Decode(&buf); err == nil {
+			t.Fatalf("StateProposal.Decode accepted timestamp cltv_expiry %d",
+				badCltv)
+		}
+	}
+
+	// Boundary height 499_999_999 succeeds.
+	goodAdd := &HtlcAdd{ChanID: id, Htlc: Htlc{
+		ID: 1, Amount: 10_000, CltvExpiry: script.ChanStateBase - 1,
+	}}
+	if err := goodAdd.CheckDeadline(800_000, 0, 221); err != nil {
+		t.Fatalf("CheckDeadline rejected height 499_999_999: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := goodAdd.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&HtlcAdd{}).Decode(&buf); err != nil {
+		t.Fatalf("HtlcAdd.Decode rejected height 499_999_999: %v", err)
+	}
+}
+
+// TestChanStateProgressionAndMTP verifies LT-VULN-20: StateNum is bounded at
+// MaxChanState (1 << 30), sequential progression prevState + 1 is enforced by
+// ValidateNext and NewSigningRound, and S + StateNum >= currentMTP is refused.
+func TestChanStateProgressionAndMTP(t *testing.T) {
+	open := testOpen()
+	id := open.ChanID()
+	const currentMTP uint32 = 1_700_000_000
+
+	s1 := &StateProposal{ChanID: id, StateNum: 1, BalanceU: open.Capacity}
+	if err := s1.ValidateNext(open, script.ModeC2, 0, currentMTP); err != nil {
+		t.Fatalf("state 0 -> 1 rejected: %v", err)
+	}
+	if _, err := NewSigningRound(id, 0, 1, currentMTP, testJournal(t)); err != nil {
+		t.Fatalf("NewSigningRound(0 -> 1) rejected: %v", err)
+	}
+
+	// Non-sequential jump 1 -> 5 rejected.
+	s5 := &StateProposal{ChanID: id, StateNum: 5, BalanceU: open.Capacity}
+	if err := s5.ValidateNext(open, script.ModeC2, 1, currentMTP); err == nil {
+		t.Fatal("ValidateNext accepted state jump 1 -> 5")
+	}
+	if _, err := NewSigningRound(id, 1, 5, currentMTP, testJournal(t)); err == nil {
+		t.Fatal("NewSigningRound accepted state jump 1 -> 5")
+	}
+
+	// Non-final S + StateNum >= currentMTP rejected.
+	lowMTP := uint32(script.ChanStateBase + 1)
+	if err := s1.ValidateNext(open, script.ModeC2, 0, lowMTP); err == nil {
+		t.Fatal("ValidateNext accepted non-final locktime == currentMTP")
+	}
+	if _, err := NewSigningRound(id, 0, 1, lowMTP, testJournal(t)); err == nil {
+		t.Fatal("NewSigningRound accepted non-final locktime == currentMTP")
+	}
+	ann := &RebindAnnounce{ChanID: id, StateNum: 1}
+	if err := ann.CheckFinality(lowMTP); err == nil {
+		t.Fatal("RebindAnnounce.CheckFinality accepted locktime == currentMTP")
+	}
+	if err := ann.CheckFinality(lowMTP + 1); err != nil {
+		t.Fatalf("RebindAnnounce.CheckFinality rejected final locktime: %v", err)
+	}
+}
+
+// TestChanDustAnchorDuplicateHtlcAndCollationVarint verifies LT-VULN-22:
+// DustChan and Anchor bounds block P2A value sinks, duplicate HTLC IDs are
+// rejected, and SettleCollationLen accounts for the 3-byte CompactSize varint
+// at >= 252 HTLCs (253+ outputs).
+func TestChanDustAnchorDuplicateHtlcAndCollationVarint(t *testing.T) {
+	open := testOpen()
+	id := open.ChanID()
+
+	// DustChan bounds: > MaxDustChan and >= Capacity rejected.
+	for _, dc := range []uint64{MaxDustChan + 1, open.Capacity, open.Capacity + 1} {
+		bad := *open
+		bad.DustChan = dc
+		if bad.Validate() == nil {
+			t.Fatalf("ChanOpen.Validate accepted DustChan = %d", dc)
+		}
+	}
+
+	// 100%-capacity P2A (BalanceU=0, BalanceV=0 -> Anchor == Capacity) and
+	// near-100%-capacity P2A (BalanceU=330, BalanceV=0 -> Anchor == 999,670)
+	// must both be rejected.
+	allP2A := &StateProposal{ChanID: id, StateNum: 1}
+	if err := allP2A.Validate(open, script.ModeC2); err == nil {
+		t.Fatal("StateProposal.Validate accepted 100% capacity in P2A anchor")
+	}
+	nearAllP2A := &StateProposal{ChanID: id, StateNum: 1, BalanceU: DustP2TR}
+	if err := nearAllP2A.Validate(open, script.ModeC2); err == nil {
+		t.Fatal("StateProposal.Validate accepted 999,670 sat in P2A anchor")
+	}
+
+	// Bounded trimmed anchor (e.g. 658 sat from 1 trimmed balance + 1 trimmed
+	// HTLC, and up to MaxTrimmedOutputs * (DustChan - 1)) is accepted.
+	maxTrim := uint64(MaxTrimmedOutputs) * (open.DustChan - 1)
+	okTrim := &StateProposal{
+		ChanID: id, StateNum: 1, BalanceU: open.Capacity - maxTrim,
+	}
+	if err := okTrim.Validate(open, script.ModeC2); err != nil {
+		t.Fatalf("StateProposal.Validate rejected bounded %d-sat anchor: %v",
+			maxTrim, err)
+	}
+	overTrim := &StateProposal{
+		ChanID: id, StateNum: 1, BalanceU: open.Capacity - maxTrim - 1,
+	}
+	if err := overTrim.Validate(open, script.ModeC2); err == nil {
+		t.Fatal("StateProposal.Validate accepted anchor above MaxTrimmedOutputs bound")
+	}
+
+	// Duplicate HTLC IDs rejected by Validate and Decode.
+	dup := &StateProposal{
+		ChanID: id, StateNum: 1, BalanceU: open.Capacity - 2_000,
+		Htlcs: []Htlc{
+			{ID: 7, Amount: 1_000, CltvExpiry: 800_300},
+			{ID: 7, Amount: 1_000, CltvExpiry: 800_400},
+		},
+	}
+	if err := dup.Validate(open, script.ModeC2); err == nil {
+		t.Fatal("StateProposal.Validate accepted duplicate HTLC ID")
+	}
+	var buf bytes.Buffer
+	if err := dup.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&StateProposal{}).Decode(&buf); err == nil {
+		t.Fatal("StateProposal.Decode accepted duplicate HTLC ID")
+	}
+
+	// SettleCollationLen exact byte match against script.ChanCollate across
+	// the 252/253 CompactSize varint boundary.
+	prevOut := wire.NewTxOut(int64(open.Capacity), tree.P2TR(open.PChan))
+	for _, nHtlcs := range []int{0, 8, 250, 251, 252, 300} {
+		sp := &StateProposal{
+			ChanID:   id,
+			StateNum: 1,
+			BalanceU: open.Capacity - uint64(nHtlcs)*1_000 - 1_000,
+			BalanceV: 1_000,
+			Htlcs:    make([]Htlc, nHtlcs),
+		}
+		tx := wire.NewMsgTx(script.ChanTxVersion)
+		tx.AddTxIn(&wire.TxIn{Sequence: open.CsvDelay})
+		tx.AddTxOut(wire.NewTxOut(int64(sp.BalanceU), tree.P2TR(open.OwnerKey)))
+		tx.AddTxOut(wire.NewTxOut(int64(sp.BalanceV), tree.P2TR(open.PChan)))
+		for i := range nHtlcs {
+			sp.Htlcs[i] = Htlc{
+				ID: uint64(i + 1), Amount: 1_000, CltvExpiry: 800_300,
+			}
+			tx.AddTxOut(wire.NewTxOut(1_000, tree.P2TR(open.OwnerKey)))
+		}
+		tx.AddTxOut(wire.NewTxOut(0, script.P2ASpk))
+
+		blob, err := script.ChanCollate(script.SelChanSet, tx, 0, prevOut)
+		if err != nil {
+			t.Fatalf("ChanCollate(%d): %v", nHtlcs, err)
+		}
+		if got, want := sp.SettleCollationLen(), len(blob); got != want {
+			t.Fatalf("nHtlcs=%d: SettleCollationLen() = %d, ChanCollate = %d",
+				nHtlcs, got, want)
+		}
+	}
+}
+
+// TestChanEpochKeysNonceReuseAndRebindEOF verifies LT-VULN-14(c,d) and
+// LT-VULN-23: ChanOpen key/capacity/epoch checks, SpliceProposal uint32
+// wraparound guard, StateProposal ChanID binding, SigningRound duplicate-send
+// MuSig2 nonce-reuse prevention, StateSig curve/scalar validation, and
+// RebindAnnounce trailing-byte/version/witness checks.
+func TestChanEpochKeysNonceReuseAndRebindEOF(t *testing.T) {
+	open := testOpen()
+	id := open.ChanID()
+
+	// ChanOpen: Epoch != 0, Capacity >= MaxAmount, invalid keys, OwnerKey == PChan.
+	badEpoch := *open
+	badEpoch.Epoch = 1
+	if badEpoch.Validate() == nil {
+		t.Fatal("ChanOpen.Validate accepted non-zero opening Epoch")
+	}
+	badCap := *open
+	badCap.Capacity = tree.MaxAmount
+	badCap.BalanceU = tree.MaxAmount - badCap.BalanceV
+	if badCap.Validate() == nil {
+		t.Fatal("ChanOpen.Validate accepted Capacity >= tree.MaxAmount")
+	}
+	badOwner := *open
+	badOwner.OwnerKey = [32]byte{}
+	if badOwner.Validate() == nil {
+		t.Fatal("ChanOpen.Validate accepted zero OwnerKey")
+	}
+	badPChan := *open
+	badPChan.PChan = [32]byte{}
+	if badPChan.Validate() == nil {
+		t.Fatal("ChanOpen.Validate accepted zero PChan")
+	}
+	sameKeys := *open
+	sameKeys.OwnerKey = sameKeys.PChan
+	if sameKeys.Validate() == nil {
+		t.Fatal("ChanOpen.Validate accepted OwnerKey == PChan (C.1.1 rule 3)")
+	}
+
+	// SpliceProposal: uint32 wraparound MaxUint32 -> 0 rejected.
+	maxEp := *open
+	maxEp.Epoch = math.MaxUint32
+	wrapSplice := &SpliceProposal{
+		ChanID: maxEp.ChanID(), NewCapacity: open.Capacity,
+		NewEpoch: 0, BalanceU: open.BalanceU, BalanceV: open.BalanceV,
+	}
+	if _, err := wrapSplice.Apply(&maxEp); err == nil {
+		t.Fatal("SpliceProposal.Apply accepted MaxUint32 -> 0 epoch wraparound")
+	}
+
+	// StateProposal.Validate: wrong ChanID rejected.
+	wrongChan := &StateProposal{
+		ChanID: [32]byte{0xff}, StateNum: 1, BalanceU: open.Capacity,
+	}
+	if err := wrongChan.Validate(open, script.ModeC2); err == nil {
+		t.Fatal("StateProposal.Validate accepted wrong ChanID")
+	}
+
+	// SigningRound.Send / Receive: duplicate partial-sig send or receive for
+	// the same role must fail with ErrSigningOrder (preventing MuSig2 nonce reuse).
+	round := &SigningRound{
+		ChanID: id, StateNum: 2, Journal: testJournal(t),
+	}
+	settleSig := &StateSig{ChanID: id, StateNum: 2, Role: RoleSettle}
+	updateSig := &StateSig{ChanID: id, StateNum: 2, Role: RoleUpdate}
+	if err := round.Send(settleSig, testUse(RoleSettle)); err != nil {
+		t.Fatalf("first Send(RoleSettle): %v", err)
+	}
+	if err := round.Send(settleSig, testUse(RoleSettle)); !errors.Is(err, ErrSigningOrder) {
+		t.Fatalf("duplicate Send(RoleSettle) = %v, want ErrSigningOrder", err)
+	}
+	if err := round.Receive(settleSig); err != nil {
+		t.Fatalf("first Receive(RoleSettle): %v", err)
+	}
+	if err := round.Receive(settleSig); !errors.Is(err, ErrSigningOrder) {
+		t.Fatalf("duplicate Receive(RoleSettle) = %v, want ErrSigningOrder", err)
+	}
+	if err := round.Send(updateSig, testUse(RoleUpdate)); err != nil {
+		t.Fatalf("first Send(RoleUpdate): %v", err)
+	}
+	if err := round.Send(updateSig, testUse(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
+		t.Fatalf("duplicate Send(RoleUpdate) = %v, want ErrSigningOrder", err)
+	}
+
+	// StateSig.Decode: zero/off-curve NextNonce and PartialSig >= N rejected.
+	zeroNonceSig := &StateSig{ChanID: id, StateNum: 1}
+	var buf bytes.Buffer
+	if err := zeroNonceSig.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&StateSig{}).Decode(&buf); err == nil {
+		t.Fatal("StateSig.Decode accepted all-zero NextNonce")
+	}
+
+	overNSig := &StateSig{
+		ChanID: id, StateNum: 1, NextNonce: testPubNonce(),
+	}
+	for i := range overNSig.PartialSig {
+		overNSig.PartialSig[i] = 0xff
+	}
+	buf.Reset()
+	if err := overNSig.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&StateSig{}).Decode(&buf); err == nil {
+		t.Fatal("StateSig.Decode accepted PartialSig >= N")
+	}
+
+	// RebindAnnounce.Decode: trailing garbage, wrong version (v1/v2), and
+	// witnessless tx rejected.
+	op := wire.OutPoint{Hash: [32]byte{0xbb}, Index: 1}
+	mkBound := func(ver int32, wit wire.TxWitness, trailing []byte) []byte {
+		tx := wire.NewMsgTx(ver)
+		tx.AddTxIn(wire.NewTxIn(&op, nil, wit))
+		tx.LockTime = script.ChanStateBase + 3
+		var b bytes.Buffer
+		if err := tx.Serialize(&b); err != nil {
+			t.Fatal(err)
+		}
+		b.Write(trailing)
+		return b.Bytes()
+	}
+	for name, raw := range map[string][]byte{
+		"trailing bytes": mkBound(script.ChanTxVersion, wire.TxWitness{{0x01}}, []byte{0x00}),
+		"v1 tx":          mkBound(1, wire.TxWitness{{0x01}}, nil),
+		"v2 tx":          mkBound(2, wire.TxWitness{{0x01}}, nil),
+		"empty witness":  mkBound(script.ChanTxVersion, nil, nil),
+	} {
+		ann := &RebindAnnounce{ChanID: id, Outpoint: op, StateNum: 3, BoundTx: raw}
+		buf.Reset()
+		if err := ann.Encode(&buf); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&RebindAnnounce{}).Decode(&buf); err == nil {
+			t.Fatalf("RebindAnnounce.Decode accepted %s", name)
 		}
 	}
 }

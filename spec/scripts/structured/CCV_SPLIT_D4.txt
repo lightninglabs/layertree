@@ -1,6 +1,7 @@
-# SPLIT (CCV tier, owner-authorised carve, dense, D=4): 1266 bytes
+# SPLIT (CCV tier, owner-authorised carve, dense, D=4): 1272 bytes
 # macros in CAPITALS are defined in MACROS_CCV.txt; raw opcodes are wrapped and indented
 
+PROLOGUE_CCV
 OP_2 OP_PICK 40 32 OP_SUBSTR OP_CHECKSIGVERIFY
 CARVE_RULES
 OP_OVER OP_8 OP_LEFT OP_OVER OP_8 OP_LEFT OP_SUB <ENC0> OP_ADD OP_8 OP_LEFT

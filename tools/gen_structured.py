@@ -384,7 +384,7 @@ NOTES_CCV = {
     "CCV_PAYOUT": "BIP-443 CHECK_OUTPUT|DEDUCT: bare P2TR to leaf.exit_key, deducts from the residual",
     "CHECK_OLD": "the input-amount equality plus one CCV_CHECK_INPUT on the folded old root",
     "FINAL": "output 0 is the CCV assign-mode tree output with amount == ns, unless nh == E_D",
-    "PROLOGUE_CCV": "empty: CCV's -1 index binds the current input without OP_TX",
+    "PROLOGUE_CCV": "input is #0 (7.1 rule 1)",
     "REWRITE_PAY_CCV": "cohort rewrite: output idx pays exactly old.amount to old.exit_key by a CHECK_OUTPUT|DEDUCT call, idx advances (7.9 rule 5)",
     "REWRITE_STEP_CCV": "cohort rewrite: FULL's REWRITE_STEP with REWRITE_PAY_CCV as the exit payout",
     "REWRITE_STEP_CCV_X": "REWRITE_STEP_CCV with OWNER_AUTH_X",

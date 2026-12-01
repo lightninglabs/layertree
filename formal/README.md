@@ -7,13 +7,15 @@ It proves that the rules the scripts enforce have the properties the
 specification claims, and it makes explicit the cryptographic assumptions
 those properties rest on.
 
-It is deliberately small: about 4,500 lines of Lean, core library only, no
+It is deliberately small: about 5,400 lines of Lean, core library only, no
 Mathlib. It builds in a few seconds from a bare toolchain.
 
 The off-chain protocol (section 9, Appendix C) is a different kind of
 object, an asynchronous state machine with an adversarial scheduler, and is
-not formalised here. `design/p-model.md` sketches a model-checking approach
-for it in P.
+not formalised in Lean. `p/` models its timing, signing, towers and
+mempool pinning in P (`design/p-model.md`), and `tla/` models identity
+reuse and merge replay in TLA+. `p/check.py` and `tla/check.py` run every
+case. Each rule taken out must break its own property.
 
 ## Build
 
@@ -27,7 +29,7 @@ installed, `lake` picks it up automatically. There are no dependencies to
 fetch.
 
 The build prints one line per headline theorem from `LayerTree/Axioms.lean`
-(72 theorems) of the form `'LayerTree.payable' depends on axioms:
+(105 theorems) of the form `'LayerTree.payable' depends on axioms:
 [propext, Quot.sound]` (the theorems that case on a `Bool` or on `Steps`
 also list `Classical.choice`). Any line naming `sorryAx` means an
 unfinished proof; there are none.
@@ -53,7 +55,7 @@ unfinished proof; there are none.
 | 5.1 `SEQ_FINAL`, 7.5 rule 6 `DUST_MIN` | `Params`, `Leaf.seqFinalFull`, `Leaf.seqFinalMid` | The tree-creation constants the carve scripts carry; `Claim`, `Update`, `Rewrite` and the trace layer take a `Params`. |
 | 6.2 `RECLAIM_KEY`, reclaimable leaves | `Params.reclaimKey`, `Params.Reclaimable` | An optional key; a leaf is reclaimable when the tree names one and the leaf's `evictor_key` equals it. With `reclaimKey = none` no leaf is (`Params.not_reclaimable`) and every rule below reduces to its 0.13 form. |
 | 7.5.4, 7.9 rule 8 sibling pairs | `Pos.pairAt`, `Tree.pair`, `Tree.setSub_pair` (`Tree.lean`) | A pair is a `c : Pos d 1`; its even and odd members are `c.pairAt false` and `c.pairAt true`. |
-| 7.5.4 `CLAIM^m`, `CLAIM^hm` | `Merge`, `MergeOk`, `mergedSource`, `mergeTree` (`Cohort.lean`); `MergeVoucher` (`Receive.lean`) | One step at height 1 from the published pair of `src` and `tgt` to the pair of the residual source and the target at `X`; the sibling rule is the shape of the step. The voucher signature, and the preimage check of `CLAIM^hm`, are the opaque `auth`. `MergeVoucher` is the message's four fields by content. |
+| 7.5.4 `CLAIM^m`, `CLAIM^hm` | `Merge`, `MergeOk`, `mergedSource`, `mergeTree` (`Cohort.lean`); `MergeVoucher` (`Receive.lean`) | One step at height 1 from the published pair of `src` and `tgt` to the pair of the source at `Y` and the target raised by the difference; the sibling rule is the shape of the step. The voucher signature, and the preimage check of `CLAIM^hm`, are the opaque `auth`. `MergeVoucher` is the message's three fields by content. |
 | 7.11 `RECLAIM_1` | `Reclaim` | One leaf-level step to `E_0` with the reclaimable and deadline checks; the transaction's lock time is a parameter. No payout. Output 0 takes the `Final` disjunction of 7.8, as `EvictSubtree` does. |
 | 7.5 `CLAIM` (and 7.5.1 `CLAIM^h`, 7.5.2 `SPLIT`) | `Claim`, `claimedSource`, `claim_evictable`, `claim_not_final` | Two steps; the drained case becomes `E_0`. Authorisation is an opaque `Prop`, so the hash-locked variant is the same relation with the preimage check folded into it, and `SPLIT` the same relation with the owner's transaction signature in place of the voucher. What the voucher message binds lives inside that `Prop` at this level; `Voucher.lean` models the message's three fields, the source as its body without the amount. Rule 2's `seq` check is `seq_lt : src.seq < π.seqFinal`; rule 5 is `evictorKey_eq` and `evictAfter_le`; rule 6 is `claim_dust` and `residual_dust`. |
 | 9.7 proof maintenance | `Pos.fork`, `Tree.path_maintenance`, `path_maintenance_valid` | A replacement at any position changes exactly one sibling of every other leaf's path, the one at the fork, and its new value is the new node folded up the modified position's path below the fork. |
@@ -68,7 +70,8 @@ unfinished proof; there are none.
 | 6.3 / 6.4 / 10.4 root binding | `BindingModel`, `witness_root_binds`, `output_binds`, `CCVTweak`, `CCVTweak.binding`, `ccv_input_binds` (`Binding.lean`) | `TREE_SPK` injective in `(r, m)` is the hypothesis. The CCV tier's `TREE_SPK_CCV` (spec 4.6, 6.3) is built as `CCVTweak.binding`, a second `BindingModel` whose injectivity is proved from two stage hypotheses: the BIP-443 data tweak `NUMS + sha256(NUMS‖r)·G` is injective in `r`, and the taproot tweak is injective in `(P, m)`; the theorems then apply unchanged. |
 | 5.3 `enc64`, 8.2 `PAD8` | `Encoding.enc64_eq_minimal` (`Encoding.lean`) | `le64 n ‖ 01` is the minimal BIP-441 encoding of `n + 2^64`. |
 | 5.2 serialisation | `Encoding.serializeLeaf_inj`, `serializeNode_inj` | Fixed-width concatenation is injective under `WF`. |
-| 5.1 `SEQ_FINAL` | `minimalLE_two_pow_32_length`, `scriptNum_two_pow_31_length`, `scriptNum_neg_max31_succ` | Why the marker is `0xFFFFFFFF` in FULL and `0x7FFFFFFF` in MID, and why `0xFFFFFFFF` is *claimable* in MID. |
+| 5.1 `SEQ_FINAL` | `minimalLE_two_pow_32_length`, `scriptNum_two_pow_31_length`, `scriptNum_neg_max31_succ` | Why the marker is `0xFFFFFFFF` in FULL and `0x7FFFFFFF` in MID. `scriptNum_neg_max31_succ` is why MID's marker must not depend on the sign check: read as a number, `ff ff ff ff` is followed by `fe ff ff ff`. |
+| 4.4, 4.5, 7.1 rule 1, 7.2 rule 3, 7.5 rule 2, 7.7, 7.9 rule 8, 7.10, 9.2 | `SeqStep`, `TreeTx`, `Msg`, `posOk`, `committed`, `CohortHeight`, `branch`, `Incl` (`Script.lean`) | What the scripts and verifiers check, on the values they are given. Each missing check from issues 14, 16, 18, 20, 26 and 32 has a counterexample. |
 
 ## What is proved
 
@@ -245,11 +248,11 @@ by `lake build`; the names are the Lean identifiers.
   sibling.
 * **`merge_sound`** (7.5.4): output 0 carries the input amount unchanged
   and the pair's total is conserved; the source position held `src`, the
-  sibling held `tgt`, owned by and exiting to `src.exit_key`, below `X`;
-  afterwards the
-  target is `tgt` with amount `X` and nothing else changed, the source is
-  `src` lowered by the draw with every other field (`seq` included)
-  unchanged, or `E_0` when drained; every other position is untouched.
+  sibling held `tgt`, owned by and exiting to `src.exit_key`, and `Y` is
+  below the source's amount; afterwards the source is `src` with amount
+  `Y` and every other field (`seq` included) unchanged, or `E_0` when `Y`
+  is zero, the target is `tgt` raised by the difference and changed in
+  nothing else, and every other position is untouched.
 * **`reclaim_sound`** (7.11): a reclaim removes one leaf that is
   reclaimable and past its deadline, output 0 commits to the tree without
   it and (off the terminal branch of 7.8) carries the input amount less its amount, and every other
@@ -292,8 +295,8 @@ spend under any script relation and `Chain` a history of them.
   record meets, so an instance can discharge them from the script's own
   checks.
 * **`Reachable.wf`** (5.2): well-formedness is preserved when admitted and
-  carve leaves are well formed, every merge level `X` is below `2^51`,
-  and `SEQ_FINAL < 2^32`. `Reachable.dust`, `Reachable.evictable` and
+  carve leaves are well formed, the two leaves of every merged pair total
+  less than `2^51`, and `SEQ_FINAL < 2^32`. `Reachable.dust`, `Reachable.evictable` and
   `Reachable.seqAbove` need no hypothesis about merges: the script's
   rules give the floor, and a merge changes no field but `amount`.
 * **`Reachable.dust`** (7.5 rule 6, 0.11.0): if the initial tree and the
@@ -344,6 +347,12 @@ signs against the leaf it holds.
   and the theorem says the single-use property rests on exactly them.
   `voucher_no_replay_leaf` is the pre-0.13.0 form (the source leaf itself
   never recurs), a corollary.
+* **`Voucher.canRedeem_iff`** (7.5 rule 3, 7.10, 10.3): full on-chain
+  executability (`Voucher.CanRedeem`) equals `Voucher.Redeemable` together
+  with either a full-balance draw (`v.claim.amount = l.amount`, reusing
+  the drained source position) or the existence of an empty slot in the
+  tree (`∃ p₂, T.tree.get p₂ = none`), separating full-balance vouchers
+  from partial vouchers when a full cohort is detached.
 * **`voucher_survives_topup`**: a voucher redeemable against a leaf stays
   redeemable when the leaf's amount alone is raised, as `REWRITE_h` rule
   3 lets the operator do without the owner, provided the raised residual
@@ -368,44 +377,50 @@ signs against the leaf it holds.
 
 ### The pending-leaf receive (`Receive.lean`)
 
-`design/pending-receive.md` and 9.6.3. A `MergeVoucher` is the four
-fields its message binds (`tree_id`, both bodies, `X`), and
-`MergeVoucher.Redeemable` what `CLAIM^m` checks apart from signatures.
-`Tree.levelAt p B` is the amount at `p` when the leaf there has body `B`,
-and `mergedIntoSum p B xs` what the merges of a trace move into `p` under
-`B`.
+`design/pending-receive.md` and 9.6.3. A `MergeVoucher` is the three
+fields its message binds (`tree_id`, the source's body and the level
+`Y`), and `MergeVoucher.Redeemable` what `CLAIM^m` checks apart from
+signatures. `Tree.levelAt p B` is the amount at `p` when the leaf there
+has body `B`, and `mergedOutOfSum p B xs` and `mergedIntoSum p B xs` are
+what the merges of a trace move out of and into `p` under `B`.
 
-* **`merge_body_preserved`**: a merge changes no body. Afterwards the
-  source position holds, if anything, the source's body with the draw
-  taken off, and the target position the target's body at `X`; a carve
-  voucher redeemable against the source before is redeemable against the
-  residual after, as the same message, whenever the residual covers it.
-  A merge voids no voucher.
-* **`merge_target_monotone`**: before an accepted merge the target's level
-  is below `X`, afterwards it is exactly `X`, and the merge moves the
-  difference. **`merge_stale_rejected`**: if the target already holds
-  `X` or more, no merge to level `X` is accepted, whatever the source.
-  Replaying a redeemed voucher, or an older and lower one after a newer,
-  moves nothing.
-* **`merge_no_overpay`**: along any trace, the merges into one target
-  position and body move at most `Xmax − level₀` plus what merges move
-  *out* of that target, `Xmax` being the largest level signed for it and
-  `level₀` its starting amount, provided no record other than a merge
-  lowers the target's level (`hmono`, see *Where the model is weaker
-  than the spec*); and every merge into or out of the target moves value
-  between two leaves that exit to the target's exit key. So with no
-  merge out of the target, replays and stale vouchers together pay it at
-  most what the largest voucher signed, and any excess is value the
-  target's own key passed between its own leaves.
+* **`merge_body_preserved`**: a merge changes no body, so a carve voucher
+  redeemable against the source before is redeemable against what is left
+  after, as the same message, whenever that covers it. A merge voids no
+  voucher.
+* **`merge_source_monotone`**: before an accepted merge the source's level
+  is above `Y`, afterwards it is exactly `Y`, and the merge moves the
+  difference. **`merge_stale_rejected`**: if the source already holds `Y`
+  or less, no merge to `Y` is accepted, whatever the target. Replaying a
+  redeemed voucher, or an older and higher one after a newer, moves
+  nothing.
+* **`merge_spent_stays_spent`**: a redeemed voucher is refused in every
+  later state whose source position is as the merge left it, whatever
+  every other position holds. **`merge_target_free`**: a voucher
+  redeemable with one target is redeemable with any other leaf there that
+  has the same two keys and passes the same exclusions. The target's
+  owner can give it any body and amount alone (`full_drain_lowers_seq`).
+  While the level was recorded there, that let one voucher pay repeatedly
+  (issue 19).
+* **`merge_no_overpay`**: along any trace, the merges out of one source
+  position and body move at most `level₀ − Ymin` plus what merges move
+  *into* it, `Ymin` being the lowest level signed for it and `level₀` its
+  starting amount, provided no record other than a merge raises the
+  source's level (`hmono`, see *Where the model is weaker than the
+  spec*). Every merge into or out of the source moves value between two
+  leaves that exit to the source's exit key. So with no merge into the
+  source, replays and stale vouchers together draw at most what the
+  lowest voucher signed, and any excess is value the source's own exit
+  key passed between its own leaves.
 * **`merge_cycle_overpays`**: the case the bound allows for, as a
   concrete accepted trace. Two leaves of one pair, both owned by and
-  exiting to one key, merge into each other in turn; replaying the first
-  voucher after the second moves value into its target again, 12 in all
-  where the largest level allows 5, and the excess is exactly the 7
-  merged out of it. With 7.5.4 rule 2 requiring equal exit keys, a merge
-  in both directions forces the two leaves' owner and exit keys to be
-  one key, so a cycle across keys is impossible
-  (`merge_no_overpay`'s second conjunct).
+  exiting to one key, merge into each other in turn. Replaying the first
+  voucher after the second draws from its source again, 12 in all where
+  the lowest level leaves room for 5, and the excess is exactly the 7
+  merged into it. With 7.5.4 rule 2 requiring equal exit keys, a merge in
+  both directions forces the two leaves' owner and exit keys to be one
+  key, so a cycle across keys is impossible (`merge_no_overpay`'s second
+  conjunct).
 * **`Reachable.exit_value`**: let `heldFor π K` be the amounts of the
   leaves that are not reclaimable and exit to `K`. Along any trace of
   merges and reclaims it never decreases. A reclaim removes only a
@@ -442,17 +457,84 @@ and `mergedIntoSum p B xs` what the merges of a trace move into `p` under
   MID `SEQ_FINAL = 0x7FFFFFFF`.
 * **`scriptNum_neg_max31`**, **`scriptNum_neg_max31_succ`**: `ff ff ff ff`
   is `−(2^31−1)` as a `CScriptNum` and its successor is `fe ff ff ff`, so
-  `0xFFFFFFFF` is claimable in MID. This is the fact `tools/test_mid.py`
-  demonstrates by execution; here it is a theorem.
+  as a `seq` the step goes **down**. Before `NONNEG` guarded `seq_num`, MID's
+  carves accepted it. These theorems recorded that and used it only to
+  choose a marker. Nobody asked what it did to a voucher, which was issue 14.
 * **`seqFinalFull_succ_length`**, **`seqFinalMid_succ_length`**: the two
   `SEQ_FINAL` constants of `Leaf.lean` each fit in four bytes and each
   successor needs five, so `Claim`'s `seq_lt` is exactly the script's
   `seq + 1` size check.
-* **`padz_unique`**, **`padz_scriptNum`** (`PADZ`, 4.5 and 8.2): for a
-  given `x` the gadget accepts exactly one pad, and when it accepts
-  `x = scriptNum n` the result is `le32 n` and `n < 2^31`. A value of
-  `2^31` or more has a five-byte `CScriptNum` that no pad brings to four,
-  which is where the MID and MIN sum cap comes from.
+* **`padz_unique`**, **`padz_scriptNum`**, **`padz_scriptNum_neg_seq`**,
+  **`padz_scriptNum_nonneg`** (`PADZ`, 4.5, 8.6 and 10.6): for a given `x`
+  the gadget accepts exactly one pad, and when it accepts `x = scriptNum n`
+  (`n : Nat`) the result is `le32 n` and `n < 2^31`. Over signed
+  `CScriptNum` inputs `(z : Int)`, `PADZ` alone is not injective
+  (`padz_scriptNum_neg_seq`); guarding `z` with `NONNEG` (`0 ≤ z`) makes the
+  inverse unique (`padz_scriptNum_nonneg`) and pins `z + 1` to
+  `le32 (field + 1)` with `field < SEQ_FINAL`.
+* **`posLo_minimal_iff`**, **`posLo_valid_depth_iff`** (4.5): for `n < 2^32`,
+  `scriptNum n = le32 n` holds if and only if `2^23 ≤ n < 2^31` (on
+  `[2^23, 2^24)` the fourth byte `0x00` is the mandatory positive
+  sign-extension byte), so `0xC0` sparse trees have valid `pos_lo` values if
+  and only if `24 ≤ D ≤ 31`.
+
+### What the scripts check (`Script.lean`)
+
+The relations above already contain what a script has to establish:
+`claimedSource` writes `seq + 1`, and each relation speaks of one tree
+input. A script can miss a check and leave all of them true. This module
+states the checks themselves, on witness values. Where one was missing, a
+pair of theorems says the rule follows with it and fails without it.
+`tools/test_guards.py` removes the same check from the compiled script and
+requires the same counterexample to be accepted.
+
+* **`seqStep_claimedSource`**: with `NONNEG`, `carve_source` writes the
+  `seq` of `claimedSource` and establishes `Claim`'s `seq_lt`.
+  **`seqStep_unguarded_resets`**, **`seqStep_unguarded_decrements`**:
+  without it, 129 goes to 0 and 130 to 129 (issue 14).
+* **`mergeLevel_exact`**: with `NONNEG`, the number and the bytes given
+  for a merge level agree. **`mergeStep_negative_zero_drains`**: without
+  it, a voucher for 32,768 empties the source, since `00 80` is zero as a
+  number. The lock-time checks have the same guard for the same reason.
+  The model's lock times are numbers, so only `tools/test_guards.py`
+  covers them, at every `0xC0` site.
+* **`TreeTx.at_most_one`**: with the input 0 prologue, a transaction has at
+  most one tree input, so every per-input theorem covers the whole
+  transaction. **`join_funded`** follows. **`join_unguarded_insolvent`**:
+  without the prologue, for any `s > 0`, two trees of `s` accept the same
+  join of `s` with nothing else paid in (issue 16).
+* **`Msg.parse_unique`**: with the size checks, the pieces the MIN script
+  joined are the transaction's own. **`Msg.splice`**: without them, the
+  script's output digest can stand in the sequences slot, leaving the real
+  outputs free (issue 18).
+* **`join_member_can_exit`**: if a `JOIN_h` is accepted over the graft path
+  and the member's leaf verifies inside the new node at full height, the
+  composed proof is an accepted `EXIT_1`. It does not need
+  `Step.Grounded`, so an operator that lies about the rest of the graft
+  cannot strand this member. **`short_proof_strands`**: a proof of
+  unchecked length can verify for a leaf with no full-length proof
+  (issue 20).
+* **`posOk_iff`**: `pos_ok` and `PosLoMinimal` accept exactly the values
+  below `2^D` whose four bytes are a minimal `CScriptNum` (issue 25).
+* **`committed_all`**, **`committed_weaker_free`**: a signer that uses
+  `ALL` fixes every output, and `NONE` or `SINGLE` does not. The scripts
+  do not check which was used, so this is a hypothesis about the signer
+  (issue 26).
+* **`machineWidth_hash_iff`**, **`DetachHeight.child`**: why cohort
+  heights start at 1 (issue 32). `EvictSubtree`, `Rewrite` and `Detach`
+  carry the bounds as fields.
+* **`branch_increase_iff`**, **`branch_transfer_iff`**,
+  **`rewrite_branch`**, **`branch_drain`**: the reclaim form's choice of
+  branch as the scripts make it, and what each branch requires. The choice
+  never depends on the lock time (issue 34).
+
+`Voucher.lean` has the theorems about executing a redemption (issue 35).
+**`voucher_detach_canRedeem_iff`**: after a detach, a voucher that met
+`Redeemable` can be redeemed exactly when it draws the whole balance or the
+cohort has an empty position. **`partial_voucher_frozen_by_detach`**: so the
+operator alone can freeze a partial one. **`full_drain_same_slot`**,
+**`full_drain_lowers_seq`**: a full drain may fill its own slot, so an owner
+can `SPLIT` a leaf back to any lower `seq` without the operator.
 
 ## Assumptions
 
@@ -483,10 +565,11 @@ out. The model does not quantify the adversary's advantage.
 ## What is not modelled, and why
 
 * **The tapscript bytecode.** The model states the rules of section 7 as
-  relations on nodes and paths. That the scripts of section 8 implement
-  those rules is established by execution, not proof: the Python simulator
-  runs every script against the reference tree with positive and negative
-  cases (`tools/test_scripts.py`, `test_mid.py`, `test_min.py`), and the Go
+  relations on nodes and paths, and `Script.lean` states some of the
+  scripts' checks. That the compiled scripts perform those checks is
+  established by execution, not proof. The Python simulator runs every
+  script against the reference tree, `tools/test_guards.py` shows that the
+  checks of issues 14, 16 and 18 are what stop their attacks, and the Go
   generators are compared byte for byte with the Python output
   (`spec/golden.json`). A verified interpreter for the tapscript subset
   would close this gap; it is a separate project of a different size.
@@ -550,17 +633,15 @@ need a hypothesis the script does not check.
   well-formedness of every admitted and carve leaf as a hypothesis; only
   the source rewrite of a carve is shown to preserve the bounds by
   itself. With the 0.11.0 `DUST_MIN` floor, `Reachable.dust` gives the
-  positive lower bound from the script for updates and carves, and still
-  assumes it for joins and rewrites.
+  positive lower bound from the script for carves and merges, and still
+  assumes it from the operator for joins, updates and rewrites.
 * **Key validity (5.2).** `exit_key`, `owner_key` and `evictor_key` must
   be x coordinates of curve points. Keys are `Nat`s below `2^256` here;
   `lift_x` is not modelled.
 * **The sparse position function (5.4).** `pos` is an arbitrary function
-  of `(owner_key, nonce)`. The model proves what follows from its being
-  a function (uniqueness, non-inclusion, collision detection) and nothing
-  about `H_pos`: not that collisions are rare, not that a fresh nonce
-  exists, not the `D ≤ 31` and minimal-positive `pos_lo` conditions of
-  the MID tier.
+  of `(owner_key, nonce)`. `posOk_iff` gives the exact `pos_lo` values and
+  depths the `0xC0` tiers can use. The model proves nothing about `H_pos`:
+  not that collisions are rare, and not that a fresh nonce exists.
 * **`tree_id` inheritance (6.2, 7.10 rule 3).** The spec requires the
   detach script's `m_h` to compile the parent's `tree_id`. The model
   states inheritance by definition (`TreeOutput.detachChild`); that the
@@ -583,28 +664,34 @@ need a hypothesis the script does not check.
   a root. Nothing is wrong, but "the trace ends" is not stated.
 * **`JOIN_h` grafts.** `Accepts.join` requires the grafted node to have a
   preimage tree (`Step.Grounded`). The script does not check it; 7.3 rule
-  4 makes it the joiners' obligation. A history containing an ungrounded
-  graft is outside `Chain`, so `Chain.sound` says nothing about it beyond
-  `Steps.sum`'s conservation.
+  4 makes it the joiners' obligation. `join_member_can_exit` shows that a
+  member who checks both of its proofs at full length can exit without it.
+  `Chain.sound` still needs it to say anything about the rest of the graft.
 * **`CLAIM^x`, `UPDATE^x`, `REWRITE_h^x` (7.4 rule 5, 7.5.3, 7.9 rule 7).**
   The exit-key consent variants add a signature and change nothing else;
-  they instantiate the same relations with a stronger `auth` and have no
-  separate statement.
-* **Two tree outputs in one transaction (7.1 rule 1).** The model has one
-  tree output per spend; `Detach` states the second output as a root and
-  an amount. Merging and the rule-1 argument are not modelled.
-* **Replay of merge vouchers (7.5.4, informative).** Once the target
-  holds `X` the voucher moves nothing (`merge_stale_rejected`), and over
-  a trace `merge_no_overpay` bounds what merges move into a target. Its
-  hypothesis `hmono` says that no record other than a merge lowers the
-  target's amount while keeping its body: 7.5.4 asks the operator to
-  advance the target's `seq` in any decrease it co-signs (an `UPDATE` or
-  `REWRITE_h`), and the scripts do not check it. `hmono` also excludes a
-  carve or exit that takes body `B` off the position followed by a
-  record that brings it back at a lower amount (the `seq`
-  monotonicity item above). Merges out of the target are no longer a
-  hypothesis: they are counted in the bound, and the model proves they
-  move value only between leaves of the target's exit key.
+  they instantiate the same relations with a stronger `auth`. That no
+  script without the signature sits beside them is a property of the
+  compiled set, which the model does not have. The option sweeps check it.
+* **Two tree outputs in one transaction (7.1 rule 1).** `TreeTx.at_most_one`
+  proves that the input 0 prologue leaves one tree *input*. The model still
+  has one tree *output* per spend; `Detach` states the second as a root and
+  an amount.
+* **Replay of merge vouchers (7.5.4, 9.5, 9.6.3).** Once the source
+  holds `Y` or less the voucher moves nothing (`merge_stale_rejected`),
+  and `merge_no_overpay` bounds what merges draw from a source over a
+  trace. Its hypothesis `hmono` says that no record other than a merge
+  raises the amount at the source under the same body. No script checks
+  it. The operator establishes it for the writes it co-signs, by the floor
+  rule of 9.5. Two kinds of carve can also raise it. One is a carve into a slot the
+  source has left, which spends the carver's own value. When the operator
+  is the carver, 9.5 rules 1, 3 and 4 forbid that. The other is a partial
+  carve of the leaf in that slot, one `seq` before the voucher's body. Only
+  the leaf's owner can authorise it, and 9.5 rule 5 forbids it to the
+  operator. The theorem
+  follows one position, so a copy of the source at another position is
+  outside it. Rules 3 and 4 forbid the operator to create one. Merges
+  into the source are not a hypothesis: they are counted in the bound, and
+  they move value only between leaves of one exit key.
 * **Fixed by the rule change: the merge target's exit key (7.5.4 rule
   2) and the transfer sibling's (7.9 rule 8).** The first version of the
   rules required the target to be *owned* by the source's exit key but
@@ -616,9 +703,17 @@ need a hypothesis the script does not check.
   (`MergeOk.exit_eq`, `Tree.Transfer`), after which
   `Reachable.exit_value` holds with no leak term and the only cycles
   left are within one key (`merge_cycle_overpays`).
-* **The merge level's range.** `X` is an 8-byte field and the script
-  does not bound it below `2^51`; `Reachable.wf` takes `X < 2^51` for
-  every merge as a hypothesis, like the upper amount bound elsewhere.
+* **The merged pair's total (5.2).** `Y` is below the source's amount, but
+  the target can rise to the pair's total, which the script does not bound
+  below `2^51`. `Reachable.wf` takes that bound as a hypothesis for every
+  merge, like the upper amount bound elsewhere.
+* **Signature hash types (7.2 rule 3, 10.7).** The scripts cannot see which
+  hash type an owner's signature used. `committed_weaker_free` shows that
+  `NONE` and `SINGLE` leave outputs open, so using one that commits to all
+  outputs is the signer's duty.
+* **Single use of nonces (C.3.6).** A MuSig2 nonce used for two messages
+  reveals the key. No script can see this. Each channel party records a
+  nonce's use before it sends a signature.
 * **Lock times (7.9 rule 8, 7.11).** The deadline checks are stated
   against a lock-time parameter of the transaction (`Rewrite`,
   `Reclaim`, `Trans.reclaim`). That it is a block height or time that
@@ -675,8 +770,11 @@ formal/
   LayerTree/Cohort.lean    EVICT_SUBTREE_h, REWRITE_h, DETACH_h, CLAIM^m, RECLAIM_1
   LayerTree/Trace.lean     transition records, reachability, the chain bridge, trace invariants
   LayerTree/Voucher.lean   vouchers, non-replay, the self-voucher, detach and tree_id
-  LayerTree/Receive.lean   merge vouchers, merge replay bounds, the exit-key value invariant
+  LayerTree/Receive.lean   merge vouchers, replay and what nothing done to the target can change, the exit-key value invariant
   LayerTree/Binding.lean   TREE_SPK binding (FULL, and CCV via CCVTweak)
   LayerTree/Encoding.lean  le64, enc64 minimality, serialisation injectivity, SEQ_FINAL, PADZ
+  LayerTree/Script.lean    what the scripts check, and the counterexample without each check
   LayerTree/Axioms.lean    #print axioms audit for the headline theorems
+  p/, tla/                 the P and TLA+ models, each with a check.py
+  obligations.json         who enforces each assumption below, who loses, and the evidence
 ```

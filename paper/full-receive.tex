@@ -35,8 +35,8 @@ tree closes the gap with three added script variants, none needing an
 opcode outside its tier's set. \emph{R1}: a leaf whose evictor is a
 separate reclaim key can, after its deadline, be removed by the operator
 alone with no payout. \emph{R2}: a hash-locked voucher (\tr{CLAIM}$^{hm}$)
-that raises the source leaf's sibling to an absolute level and lowers the
-source by the difference without advancing its $\mathsf{seq}$; the
+that lowers the source leaf to an absolute level and raises its sibling
+by the difference without advancing either $\mathsf{seq}$; the
 sibling must be owned by the source's exit key and exit to it. \emph{R3}:
 a \tr{REWRITE}$_h$ that moves value from a reclaimable leaf into that
 sibling with the operator's signature alone. A recipient holds a pair, a
@@ -50,11 +50,12 @@ covers a whole window. A window ends in one of three ways: the operator
 settles it with an R3 rewrite, a tower redeems the voucher before the
 deadline, or the operator reclaims the pending leaf after it (R1) and
 only then fails any inbound HTLC whose voucher is outstanding. The
-recipient's liveness duty is one check of its landing leaf per window,
+recipient's liveness duty is one check of the pending leaf per window,
 which a tower performs holding no key of the recipient's. The model of
 Appendix~\ref{app:lean} proves that a merge or a transfer moves value only
 between leaves that exit to one key, that a reclaim removes only flagged
-leaves past their deadline, and that replaying a voucher moves nothing. The
+leaves past their deadline, and that replaying a voucher moves nothing,
+whatever the recipient has done to its landing leaf in between. The
 credit leaf remains the choice for a wallet that accepts one payment of
 trust and wants no deadline.
 

@@ -338,3 +338,36 @@ func TestChanCollation(t *testing.T) {
 			SelChanSet)
 	}
 }
+
+// TestChanBounds checks ChanMaxState (2^30) so REBIND_n stays 81 bytes in
+// both tapleaf versions and below current median time past, and that
+// HtlcTimeoutScript rejects timestamp-domain cltvExpiry (>= ChanStateBase).
+func TestChanBounds(t *testing.T) {
+	if ChanMaxState != 1<<30 {
+		t.Fatalf("ChanMaxState = %d, want %d", ChanMaxState, 1<<30)
+	}
+	var ctx, key [32]byte
+	rebindMax := ChanRebindScript(ChanMaxState, ctx, key)
+	for _, m := range []Mode{ModeC2, ModeC0} {
+		if n := len(MustAssemble(rebindMax, m)); n != 81 {
+			t.Errorf("REBIND_{ChanMaxState} in mode %d: %d bytes, want 81", m, n)
+		}
+	}
+	if len(MustAssemble(HtlcTimeoutScript(ChanStateBase-1, key), ModeC0)) == 0 {
+		t.Error("HtlcTimeoutScript(ChanStateBase-1) returned empty script")
+	}
+	for _, fn := range []func(){
+		func() { ChanRebindScript(ChanMaxState+1, ctx, key) },
+		func() { HtlcTimeoutScript(ChanStateBase, key) },
+		func() { HtlcTimeoutScript(1_700_000_000, key) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("expected panic for out-of-range channel script bound")
+				}
+			}()
+			fn()
+		}()
+	}
+}

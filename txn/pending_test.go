@@ -53,7 +53,7 @@ func pendingOptions(c caseSpec, opKey, treeID [32]byte) Options {
 			OperatorKey: opKey, TreeID: treeID, C0: c.tier == CCV0,
 			Sparse: c.sparse, ExitKs: []int{1}, JoinHeights: []int{0},
 			JoinKs: []int{2}, UpdateX: exitConsent, ClaimX: exitConsent,
-			RewriteHeights: heights, RewriteX: true,
+			RewriteHeights: heights, RewriteX: exitConsent,
 			ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 		}
 	case Mid:
@@ -61,7 +61,7 @@ func pendingOptions(c caseSpec, opKey, treeID [32]byte) Options {
 			OperatorKey: opKey, TreeID: treeID, Sparse: c.sparse,
 			ExitKs: []int{1}, JoinHeights: []int{0}, JoinKs: []int{2},
 			UpdateX: exitConsent, ClaimX: exitConsent,
-			RewriteHeights: heights, RewriteX: true,
+			RewriteHeights: heights, RewriteX: exitConsent,
 			ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 		}
 	}
@@ -69,7 +69,7 @@ func pendingOptions(c caseSpec, opKey, treeID [32]byte) Options {
 		OperatorKey: opKey, TreeID: treeID, Sparse: c.sparse,
 		ExitKs: []int{1}, JoinHeights: []int{0}, JoinKs: []int{2},
 		Exact: true, UpdateX: exitConsent, ClaimX: exitConsent,
-		RewriteHeights: heights, RewriteX: true,
+		RewriteHeights: heights, RewriteX: exitConsent,
 		ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 	}
 }
@@ -115,24 +115,31 @@ func (w *world) pendingPair(pair, pAmt, lAmt uint64) (p, l *tree.Leaf) {
 }
 
 // merge builds a CLAIM^m (or CLAIM^hm with a preimage) from srcPos into its
-// sibling, raising the target to x, under a voucher by P's owner.
-func merge(w *world, srcPos, x uint64, preimage *[32]byte) (*Spend,
+// sibling, lowering the source to floor, under a voucher by P's owner. It
+// signs without a ledger, which would refuse the levels the builder must.
+func merge(w *world, srcPos, floor uint64, preimage *[32]byte) (*Spend,
 	*tree.Tree, error) {
 
-	src, tgt := w.st.Tree.Leaves[srcPos], w.st.Tree.Leaves[srcPos^1]
+	src := w.st.Tree.Leaves[srcPos]
 	var ph *[32]byte
 	if preimage != nil {
 		h := sha256.Sum256(preimage[:])
 		ph = &h
 	}
-	vsig, err := SignMergeVoucher(
-		sk("operator-owner"), w.treeID(), src, tgt, x, ph,
-	)
+	vsig, err := mergeVoucher(w, src, floor, ph)
 	if err != nil {
 		return nil, nil, err
 	}
-	return BuildMerge(w.st, srcPos, srcPos^1, x, vsig, preimage,
+	return BuildMerge(w.st, srcPos, srcPos^1, floor, vsig, preimage,
 		&TxOpts{Inputs: w.fee(600)})
+}
+
+// mergeVoucher is P's owner's signature over a merge voucher.
+func mergeVoucher(w *world, src *tree.Leaf, floor uint64,
+	paymentHash *[32]byte) ([]byte, error) {
+
+	msg := tree.VoucherMMsg(w.treeID(), src, floor, paymentHash)
+	return SignSchnorr(sk("operator-owner"), msg[:])
 }
 
 // settle is the R3 window settlement: 7,000 of P's 20,000 move into L,
@@ -286,20 +293,20 @@ func pendingCases(s caseSpec) []txCase {
 		name: "CLAIM_M", caseSpec: s,
 		build: func(w *world) (*Spend, *tree.Tree, error) {
 			w.pendingPair(1, 20_000, 10_000)
-			return merge(w, 2, 12_500, nil)
+			return merge(w, 2, 17_500, nil)
 		},
 	}, {
 		name: "CLAIM_M right", caseSpec: s,
 		build: func(w *world) (*Spend, *tree.Tree, error) {
 			p, l := w.pendingPair(2, 20_000, 10_000)
 			w.st.Tree.Leaves[4], w.st.Tree.Leaves[5] = l, p
-			return merge(w, 5, 13_000, nil)
+			return merge(w, 5, 17_000, nil)
 		},
 	}, {
 		name: "CLAIM_M drain", caseSpec: s,
 		build: func(w *world) (*Spend, *tree.Tree, error) {
 			w.pendingPair(1, 20_000, 10_000)
-			spend, next, err := merge(w, 2, 30_000, nil)
+			spend, next, err := merge(w, 2, 0, nil)
 			if err == nil && next.Leaves[2] != nil {
 				return nil, nil, fmt.Errorf("the drained source is not E_0")
 			}
@@ -309,7 +316,7 @@ func pendingCases(s caseSpec) []txCase {
 		name: "CLAIM_HM", caseSpec: s,
 		build: func(w *world) (*Spend, *tree.Tree, error) {
 			w.pendingPair(1, 20_000, 10_000)
-			return merge(w, 2, 13_000, &preimage)
+			return merge(w, 2, 17_000, &preimage)
 		},
 	}, {
 		name: "REWRITE_R_1 transfer", caseSpec: s,
@@ -428,11 +435,11 @@ func pendingRejects() []pendingReject {
 		return withAmountSeq(l, 17_000, l.Seq)
 	}
 	same := func(*tree.Leaf) {}
-	mergeAfter := func(edit func(p, l *tree.Leaf), x uint64) func(w *world) error {
+	mergeAfter := func(edit func(p, l *tree.Leaf), floor uint64) func(w *world) error {
 		return func(w *world) error {
 			p, l := w.pendingPair(1, 20_000, 10_000)
 			edit(p, l)
-			_, _, err := merge(w, 2, x, nil)
+			_, _, err := merge(w, 2, floor, nil)
 			return err
 		}
 	}
@@ -443,12 +450,11 @@ func pendingRejects() []pendingReject {
 			p, _ := w.pendingPair(1, 20_000, 10_000)
 			tgt := w.landingLeaf(10_000, "L4")
 			w.st.Tree.Leaves[4] = tgt
-			vsig, err := SignMergeVoucher(sk("operator-owner"), w.treeID(),
-				p, tgt, 13_000, nil)
+			vsig, err := mergeVoucher(w, p, 17_000, nil)
 			if err != nil {
 				return nil
 			}
-			_, _, err = BuildMerge(w.st, 2, 4, 13_000, vsig, nil,
+			_, _, err = BuildMerge(w.st, 2, 4, 17_000, vsig, nil,
 				&TxOpts{Inputs: w.fee(600)})
 			return err
 		},
@@ -456,43 +462,42 @@ func pendingRejects() []pendingReject {
 		name: "merge into a target the source's exit key does not own",
 		build: mergeAfter(func(p, l *tree.Leaf) {
 			l.OwnerKey = xonly(sk("operator-owner"))
-		}, 13_000),
+		}, 17_000),
 	}, {
 		name: "merge into a target that exits to another key",
 		build: mergeAfter(func(p, l *tree.Leaf) {
 			l.ExitKey = xonly(sk("elsewhere-exit"))
-		}, 13_000),
+		}, 17_000),
 	}, {
 		name: "merge into a reclaimable target",
 		build: mergeAfter(func(p, l *tree.Leaf) {
 			l.EvictorKey = pendingReclaimKey()
-		}, 13_000),
+		}, 17_000),
 	}, {
 		name: "merge from a SEQ_FINAL source",
 		build: func(w *world) error {
 			return mergeAfter(func(p, l *tree.Leaf) {
 				p.Seq = w.r.tier.SeqFinal()
-			}, 13_000)(w)
+			}, 17_000)(w)
 		},
 	}, {
-		name:  "merge with x not above the target",
-		build: mergeAfter(none, 10_000),
+		name:  "merge to the source's own amount",
+		build: mergeAfter(none, 20_000),
 	}, {
-		name:  "merge leaving a sub-dust residual",
-		build: mergeAfter(none, 29_800),
+		name:  "merge to a sub-dust level",
+		build: mergeAfter(none, 200),
 	}, {
-		name:  "merge drawing more than the source holds",
-		build: mergeAfter(none, 30_001),
+		name:  "merge to a level above the source",
+		build: mergeAfter(none, 20_001),
 	}, {
-		name: "merge with a voucher over another x",
+		name: "merge with a voucher over another level",
 		build: func(w *world) error {
-			p, l := w.pendingPair(1, 20_000, 10_000)
-			vsig, err := SignMergeVoucher(sk("operator-owner"), w.treeID(),
-				p, l, 14_000, nil)
+			p, _ := w.pendingPair(1, 20_000, 10_000)
+			vsig, err := mergeVoucher(w, p, 16_000, nil)
 			if err != nil {
 				return nil
 			}
-			_, _, err = BuildMerge(w.st, 2, 3, 13_000, vsig, nil,
+			_, _, err = BuildMerge(w.st, 2, 3, 17_000, vsig, nil,
 				&TxOpts{Inputs: w.fee(600)})
 			return err
 		},
@@ -625,7 +630,7 @@ func TestPendingRejects(t *testing.T) {
 	}
 	t.Run("MIN refuses the pending builders", func(t *testing.T) {
 		w := newWorld(t, caseSpec{tier: Min, depth: 4})
-		if _, _, err := BuildMerge(w.st, 2, 3, 13_000, nil, nil,
+		if _, _, err := BuildMerge(w.st, 2, 3, 17_000, nil, nil,
 			nil); err == nil {
 
 			t.Fatal("BuildMerge accepted a MIN tree")
