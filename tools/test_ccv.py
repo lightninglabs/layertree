@@ -2909,8 +2909,8 @@ class PendingWorldCCV:
         self.mode, lv = ("c0", 0xc0) if self.c0 else ("c2", 0xc2)
         self.w = WorldC0(depth, "D") if self.c0 else World(depth, "D")
         self.rk = pubkey_x(RECLAIM_SK)
-        self.opts = C.CCVTreeOptions(self.w.op_pk, numeric, "D", TREE_ID, exit_ks=(1,), update_x=True,
-                                     claim=False, claim_x=True, rewrite_heights=rewrite_heights,
+        self.opts = C.CCVTreeOptions(self.w.op_pk, numeric, "D", TREE_ID, exit_ks=(1,), update_x=rewrite_x,
+                                     claim=False, claim_x=rewrite_x, rewrite_heights=rewrite_heights,
                                      rewrite_x=rewrite_x, reclaim_key=self.rk, claim_m=True, claim_hm=True)
         scripts = self.opts.at_depth(depth)
         allowed = (C0_OPCODES if self.c0 else ALLOWED) | CSFS_OPS

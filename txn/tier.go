@@ -189,7 +189,7 @@ func optionRules(o Options) (rules, error) {
 		return rules{
 			tier: Full, sparse: v.Sparse, operatorKey: v.OperatorKey,
 			treeID: v.TreeID, exact: v.Exact || v.Tower, tower: v.Tower,
-			exitConsent: v.UpdateX || v.ClaimX || v.ClaimHX,
+			exitConsent: v.RewriteConsent(),
 			merge:       !v.Sparse && (v.ClaimM || v.ClaimHM),
 			reclaimKey:  v.ReclaimKey,
 		}, nil
@@ -197,7 +197,7 @@ func optionRules(o Options) (rules, error) {
 		return rules{
 			tier: Mid, sparse: v.Sparse, operatorKey: v.OperatorKey,
 			treeID: v.TreeID, exact: true, tower: v.Tower,
-			exitConsent: v.UpdateX || v.ClaimX || v.ClaimHX,
+			exitConsent: v.RewriteConsent(),
 			merge:       !v.Sparse && (v.ClaimM || v.ClaimHM),
 			reclaimKey:  v.ReclaimKey,
 		}, nil
@@ -211,7 +211,7 @@ func optionRules(o Options) (rules, error) {
 		return rules{
 			tier: tier, sparse: v.Sparse, operatorKey: v.OperatorKey,
 			treeID: v.TreeID, exact: true, tower: v.Tower,
-			exitConsent: v.UpdateX || v.ClaimX || v.ClaimHX,
+			exitConsent: v.RewriteConsent(),
 			merge:       !v.Sparse && (v.ClaimM || v.ClaimHM),
 			reclaimKey:  v.ReclaimKey,
 		}, nil

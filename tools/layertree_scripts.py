@@ -1153,6 +1153,14 @@ class TreeOptions:
         # claim_m and claim_hm add the merge claims (dense profile).
         self.reclaim_key, self.claim_m, self.claim_hm = reclaim_key, claim_m, claim_hm
 
+    @property
+    def rewrite_consent(self):
+        """Whether REWRITE_h carries exit-key consent (7.9 rule 7). It is
+        derived: UPDATE^x, CLAIM^x or CLAIM^hx forces REWRITE_h^x, so no
+        option set can put a plain REWRITE_h beside them. rewrite_x only
+        adds consent to a tree that has none of the three."""
+        return self.rewrite_x or self.update_x or self.claim_x or self.claim_hx
+
     def at_depth(self, depth):
         """Ordered dict name -> token list: the set compiled for depth `depth`.
         The reference members come first in all_scripts' order, then the
@@ -1186,7 +1194,7 @@ class TreeOptions:
                     out[f"EVICT_SUBTREE_{h}"] = evict_subtree_script(depth, h, op)
             rk = self.reclaim_key
             r = "R" if rk is not None else ""
-            x = self.rewrite_x
+            x = self.rewrite_consent
             for h in self.rewrite_heights:
                 if 1 <= h <= depth:
                     tag = f"{'X' if x else ''}{r}"

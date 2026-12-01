@@ -1310,6 +1310,14 @@ func CCVReferenceOptions(operatorKey [32]byte, c0 bool) CCVTreeOptions {
 	}
 }
 
+// RewriteConsent reports whether REWRITE_h carries exit-key consent (spec 7.9
+// rule 7). It is derived: UPDATE^x, CLAIM^x or CLAIM^hx forces REWRITE_h^x,
+// so no option set can put a plain REWRITE_h beside them. RewriteX only adds
+// consent to a tree that has none of the three.
+func (o CCVTreeOptions) RewriteConsent() bool {
+	return o.RewriteX || o.UpdateX || o.ClaimX || o.ClaimHX
+}
+
 // Scripts compiles the option set for a tree of the given depth, in the
 // order tools/layertree_ccv.py CCVTreeOptions.at_depth emits it: the
 // reference members (EXIT_K, JOIN_h, JOINK_K, UPDATE or UPDATE_X in its
@@ -1420,7 +1428,7 @@ func (o CCVTreeOptions) Scripts(depth int) []FullNamedScript {
 			if h < 1 || h > depth {
 				continue
 			}
-			x := o.RewriteX
+			x := o.RewriteConsent()
 			if rk := o.ReclaimKey; rk != nil {
 				name := itoa("REWRITE_R_", h)
 				if x {

@@ -674,7 +674,7 @@ func TestFullPendingOptions(t *testing.T) {
 		t.Fatalf("pending option set is %q, want %q", got, want)
 	}
 	oPlain := o
-	oPlain.RewriteX = false
+	oPlain.UpdateX, oPlain.ClaimX, oPlain.RewriteX = false, false, false
 	names = names[:0]
 	for _, s := range oPlain.Scripts(4) {
 		names = append(names, s.Name)
@@ -682,7 +682,7 @@ func TestFullPendingOptions(t *testing.T) {
 			fullCheckScript(t, g, "FULL/D/D4/REWRITE_R_2", s.Tokens)
 		}
 	}
-	wantPlain := "EXIT_1 JOIN_0 JOINK_2 UPDATE_X CLAIM_X RECLAIM_1 CLAIM_M CLAIM_HM " +
+	wantPlain := "EXIT_1 JOIN_0 JOINK_2 UPDATE RECLAIM_1 CLAIM_M CLAIM_HM " +
 		"REWRITE_R_1 REWRITE_R_2"
 	if got := strings.Join(names, " "); got != wantPlain {
 		t.Fatalf("plain pending option set is %q, want %q", got, wantPlain)

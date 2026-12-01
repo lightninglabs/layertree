@@ -58,12 +58,12 @@ func TestMidPendingReceive(t *testing.T) {
 		}
 	}
 	optsPlain := opts
-	optsPlain.RewriteX = false
+	optsPlain.UpdateX, optsPlain.ClaimX, optsPlain.RewriteX = false, false, false
 	names = names[:0]
 	for _, s := range optsPlain.Scripts(4) {
 		names = append(names, s.Name)
 	}
-	wantPlain := []string{"EXIT_1", "UPDATE_X", "CLAIM_X", "RECLAIM_1", "CLAIM_M",
+	wantPlain := []string{"EXIT_1", "UPDATE", "RECLAIM_1", "CLAIM_M",
 		"CLAIM_HM", "REWRITE_R_1", "REWRITE_R_2"}
 	if !slicesEqualStr(names, wantPlain) {
 		t.Fatalf("plain option set %v, want %v", names, wantPlain)

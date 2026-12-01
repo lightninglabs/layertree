@@ -2192,8 +2192,8 @@ class PendingWorld:
         self.depth = depth
         self.rk = pubkey_x(RECLAIM_SK)
         op_pk = pubkey_x(sk("operator"))
-        self.opts = ls.TreeOptions(op_pk, TREE_ID, exit_ks=(1,), exact=True, update_x=True,
-                                   claim=False, claim_x=True, rewrite_heights=(1, 2), rewrite_x=rewrite_x,
+        self.opts = ls.TreeOptions(op_pk, TREE_ID, exit_ks=(1,), exact=True, update_x=rewrite_x,
+                                   claim=False, claim_x=rewrite_x, rewrite_heights=(1, 2), rewrite_x=rewrite_x,
                                    reclaim_key=self.rk, claim_m=True, claim_hm=True)
         self.w = World(depth, "D", scripts=self.opts.at_depth(depth))
         self.rcpt = pubkey_x(sk("rcpt-exit"))

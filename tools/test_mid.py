@@ -1915,8 +1915,8 @@ class PendingMidWorld:
         self.rk = pubkey_x(RECLAIM_SK)
         self.w = MidWorld(depth, sparse)
         op_pk = self.w.op_pk
-        self.opts = M.TreeOptions(op_pk, TREE_ID, sparse=sparse, exit_ks=(1,), update_x=True, claim=False,
-                                  claim_x=True, rewrite_heights=(1, 2), rewrite_x=rewrite_x,
+        self.opts = M.TreeOptions(op_pk, TREE_ID, sparse=sparse, exit_ks=(1,), update_x=rewrite_x, claim=False,
+                                  claim_x=rewrite_x, rewrite_heights=(1, 2), rewrite_x=rewrite_x,
                                   reclaim_key=self.rk, claim_m=True, claim_hm=True)
         scripts = self.opts.at_depth(depth)
         for name, toks in scripts.items():

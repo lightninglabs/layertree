@@ -1452,6 +1452,14 @@ func MidReferenceOptions(operatorKey, treeID [32]byte) MidTreeOptions {
 	}
 }
 
+// RewriteConsent reports whether REWRITE_h carries exit-key consent (spec 7.9
+// rule 7). It is derived: UPDATE^x, CLAIM^x or CLAIM^hx forces REWRITE_h^x,
+// so no option set can put a plain REWRITE_h beside them. RewriteX only adds
+// consent to a tree that has none of the three.
+func (o MidTreeOptions) RewriteConsent() bool {
+	return o.RewriteX || o.UpdateX || o.ClaimX || o.ClaimHX
+}
+
 // Scripts compiles the option set for a tree of the given depth, in the
 // order tools/layertree_mid.py TreeOptions.at_depth emits it: the
 // reference members first (EXIT_K, JOIN_h, JOINK_K, UPDATE or UPDATE_X,
@@ -1520,13 +1528,13 @@ func (o MidTreeOptions) Scripts(depth int) []FullNamedScript {
 		case h < 1 || h > depth:
 		case o.ReclaimKey != nil:
 			rk := *o.ReclaimKey
-			if o.RewriteX {
+			if o.RewriteConsent() {
 				add(fmt.Sprintf("REWRITE_XR_%d", h), MidRewriteRScript(depth, h, o.OperatorKey, true, rk))
 			} else {
 				add(fmt.Sprintf("REWRITE_R_%d", h), MidRewriteRScript(depth, h, o.OperatorKey, false, rk))
 			}
 		default:
-			if o.RewriteX {
+			if o.RewriteConsent() {
 				add(fmt.Sprintf("REWRITE_X_%d", h), MidRewriteScript(depth, h, o.OperatorKey, true))
 			} else {
 				add(fmt.Sprintf("REWRITE_%d", h), MidRewriteScript(depth, h, o.OperatorKey, false))
