@@ -35,9 +35,12 @@ const (
 
 	// TagVoucherM and TagVoucherHM tag the merge voucher of CLAIM^m and
 	// CLAIM^hm (spec 7.5.4): tags of their own, so a merge voucher can
-	// never be redeemed as a carve nor a carve voucher as a merge.
-	TagVoucherM  = "LayerTree/voucher-merge"
-	TagVoucherHM = "LayerTree/voucher-merge-hashlock"
+	// never be redeemed as a carve nor a carve voucher as a merge. The
+	// tags "voucher-merge" and "voucher-merge-hashlock" are retired and
+	// must not be reused: their vouchers sign the target's level, which
+	// the script would read as a much lower level of the source.
+	TagVoucherM  = "LayerTree/voucher-merge-floor"
+	TagVoucherHM = "LayerTree/voucher-merge-floor-hashlock"
 
 	// TagTreeID tags the RECOMMENDED tree_id derivation (spec 6.2).
 	TagTreeID = "LayerTree/tree-id"
@@ -313,20 +316,20 @@ func VoucherHMsg(treeID [32]byte, source, claim *Leaf,
 		claim.Serialize(), paymentHash[:])
 }
 
-// VoucherMMsg is H_voucher_m(tree_id || body(source) || body(target) ||
-// le64(X)), the message a CLAIM^m merge voucher signs (spec 7.5.4), and
-// with a payment hash H_voucher_hm(... || payment_hash) for CLAIM^hm. X is
-// the absolute amount the target is raised to, so once the target holds X
-// the voucher moves nothing (tools/layertree_ref.py voucher_m_msg).
-func VoucherMMsg(treeID [32]byte, source, target *Leaf, x uint64,
+// VoucherMMsg is H_voucher_m(tree_id || body(source) || le64(Y)), the
+// message a CLAIM^m merge voucher signs (spec 7.5.4), and with a payment
+// hash H_voucher_hm(... || payment_hash) for CLAIM^hm. Y is the absolute
+// amount the source is lowered to, so once the source holds Y or less the
+// voucher moves nothing (tools/layertree_ref.py voucher_m_msg).
+func VoucherMMsg(treeID [32]byte, source *Leaf, floor uint64,
 	paymentHash *[32]byte) [32]byte {
 
 	if paymentHash == nil {
 		return TaggedHash(TagVoucherM, treeID[:], source.Body(),
-			target.Body(), Le64(x))
+			Le64(floor))
 	}
-	return TaggedHash(TagVoucherHM, treeID[:], source.Body(), target.Body(),
-		Le64(x), paymentHash[:])
+	return TaggedHash(TagVoucherHM, treeID[:], source.Body(), Le64(floor),
+		paymentHash[:])
 }
 
 // ExitAuthMsg is H_exit(tree_id || body(leaf)), the message an owner signs

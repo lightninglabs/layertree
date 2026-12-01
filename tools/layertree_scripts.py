@@ -573,41 +573,46 @@ def _carve_body(depth, profile, dust_min=lt.DUST_MIN):
 # OPERATOR_KEY; a leaf is reclaimable when its evictor_key is RECLAIM_KEY.
 # ---------------------------------------------------------------------------
 def merge_script(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=lt.DUST_MIN):
-    """CLAIM^m (R2), or CLAIM^hm with hashlock=True: raise the source's
-    sibling to an absolute amount X, taking the difference from the
-    source. Dense profile only.
+    """CLAIM^m (R2), or CLAIM^hm with hashlock=True: lower the source to an
+    absolute amount Y and give the difference to its sibling. Dense profile
+    only.
 
-    witness (bottom..top) = [dir sc]*(D-1)  left right src_is_left X vsig [preimage] r m
+    witness (bottom..top) = [dir sc]*(D-1)  left right src_is_left Y vsig [preimage] r m
 
     left and right are the two leaves of an aligned pair, its node proven
-    at height 1; src_is_left (empty or 0x01) names the source; X is the
-    target's new amount as le64. The voucher is a signature by
-    src.owner_key over H_voucher_m(tree_id || body(src) || body(tgt) ||
-    X [|| SHA256(preimage)]), checked with OP_CHECKSIGFROMSTACK. The
+    at height 1; src_is_left (empty or 0x01) names the source; Y is the
+    source's new amount as le64. The voucher is a signature by
+    src.owner_key over H_voucher_m(tree_id || body(src) ||
+    Y [|| SHA256(preimage)]), checked with OP_CHECKSIGFROMSTACK. The
     script requires tgt.owner_key == tgt.exit_key == src.exit_key, neither leaf at
     SEQ_FINAL, tgt not reclaimable (when the tree has a RECLAIM_KEY),
-    tgt.amount < X, and a source residual of zero (the position becomes
-    E_0) or at least DUST_MIN. The source's seq does not advance and the
-    target changes in its amount only, so a merge voids no voucher and a
-    replayed or older voucher moves nothing once the target holds X.
+    Y < src.amount, and Y zero (the position becomes E_0) or at least
+    DUST_MIN. Both leaves change in their amounts only, so a merge voids
+    no voucher, and a replayed or older voucher moves nothing once the
+    source holds Y or less.
+
+    What has been paid is recorded in the source. The target's owner can
+    carve the target without the operator and write any body at any
+    amount back into its slot, so nothing about the target can carry that
+    record, and the message does not name the target's body.
     """
     assert len(tree_id) == 32 and depth >= 1
-    s = prologue()                                                   # L R f X v [pre] | m r
+    s = prologue()                                                   # L R f Y v [pre] | m r
     if hashlock:
         s += ["OP_SIZE", 32, "OP_EQUALVERIFY", "OP_SHA256", "OP_TOALTSTACK"]   # | m r ph
-    s += [2, "OP_ROLL", "OP_DUP", "OP_TOALTSTACK",                  # L R X v f | .. f
-          "OP_NOTIF", "OP_2SWAP", "OP_SWAP", "OP_2SWAP", "OP_ENDIF",  # S T X v
+    s += [2, "OP_ROLL", "OP_DUP", "OP_TOALTSTACK",                  # L R Y v f | .. f
+          "OP_NOTIF", "OP_2SWAP", "OP_SWAP", "OP_2SWAP", "OP_ENDIF",  # S T Y v
           3, "OP_PICK", "OP_SIZE", LEAF_LEN, "OP_EQUALVERIFY", "OP_DROP",
           2, "OP_PICK", "OP_SIZE", LEAF_LEN, "OP_EQUALVERIFY", "OP_DROP",
-          "OP_OVER", "OP_SIZE", 8, "OP_EQUALVERIFY", "OP_DROP",      # S T X v (sizes)
-          3, "OP_PICK"] + LEAF_BODY + [3, "OP_PICK"] + LEAF_BODY + ["OP_CAT",
-          2, "OP_PICK", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]      # S T X v (tid||bS||bT||X)
+          "OP_OVER", "OP_SIZE", 8, "OP_EQUALVERIFY", "OP_DROP",      # S T Y v (sizes)
+          3, "OP_PICK"] + LEAF_BODY + [
+          2, "OP_PICK", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]      # S T Y v (tid||bS||Y)
     if hashlock:
         s += ["OP_FROMALTSTACK", "OP_FROMALTSTACK", "OP_SWAP", "OP_TOALTSTACK",  # .. ph | .. f
               "OP_CAT"]
-    s += tagged(VOUCHER_HM_PREFIX if hashlock else VOUCHER_M_PREFIX) + [      # S T X v msg
+    s += tagged(VOUCHER_HM_PREFIX if hashlock else VOUCHER_M_PREFIX) + [      # S T Y v msg
           4, "OP_PICK", OFF_OWNER_KEY, 32, "OP_SUBSTR",
-          "OP_CHECKSIGFROMSTACK", "OP_VERIFY",                       # S T X
+          "OP_CHECKSIGFROMSTACK", "OP_VERIFY",                       # S T Y
           # the target is owned by and exits to the source's exit key (one
           # compare of tgt[8:72] = exit_key||owner_key), and neither leaf is final
           "OP_OVER", OFF_EXIT_KEY, 64, "OP_SUBSTR",
@@ -617,13 +622,12 @@ def merge_script(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=lt.D
     if reclaim_key is not None:
         s += ["OP_OVER", OFF_EVICTOR_KEY, 32, "OP_SUBSTR", reclaim_key,
               "OP_EQUAL", "OP_NOT", "OP_VERIFY"]                     # target not reclaimable
-    s += ["OP_DUP", 2, "OP_PICK", 8, "OP_LEFT", "OP_SUB",            # S T X d   (d = X - tgt.amt)
+    s += [2, "OP_PICK", 8, "OP_LEFT", "OP_OVER", "OP_SUB",           # S T Y d   (d = src.amt - Y; OP_SUB fails below 0)
           "OP_1", "OP_OVER", "OP_LESSTHANOREQUAL", "OP_VERIFY",      # d >= 1
-          3, "OP_PICK", 8, "OP_LEFT", "OP_SWAP", "OP_SUB",           # S T X res
-          "OP_0", "OP_OVER", "OP_LESSTHANOREQUAL", "OP_VERIFY",      # res >= 0
-          "OP_DUP"] + LE64 + [4, "OP_PICK"] + LEAF_BODY + ["OP_CAT",  # S T X res newS
-          2, "OP_PICK", 4, "OP_PICK"] + LEAF_BODY + ["OP_CAT",       # S T X res newS newT
-          3, "OP_ROLL", "OP_DROP", 2, "OP_ROLL", "OP_DROP",          # S T newS newT
+          2, "OP_PICK", 8, "OP_LEFT", "OP_ADD"] + LE64 + [           # S T Y le64(tgt.amt + d)
+          2, "OP_PICK"] + LEAF_BODY + ["OP_CAT",                     # S T Y newT
+          "OP_SWAP", 3, "OP_PICK"] + LEAF_BODY + ["OP_CAT",          # S T newT newS
+          "OP_SWAP",                                                 # S T newS newT
           NODE_PREFIX, 4, "OP_ROLL", 4, "OP_ROLL", 4, "OP_ROLL", 4, "OP_ROLL"]  # P S T newS newT
     s += leaf_acc() + ["OP_ROT"] + leaf_acc() + drain_rule(dust_min) + [   # P S T nT nS
           4, "OP_ROLL"] + leaf_acc() + [                             # P S nT nS oT

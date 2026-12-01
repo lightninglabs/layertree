@@ -44,10 +44,10 @@ func MinExitScript(depth int) []Token {
 	s = append(s, Op(txscript.OP_TOALTSTACK),
 		Op(txscript.OP_TOALTSTACK), Op(txscript.OP_TOALTSTACK))
 	// authorisation (as MID, but is_evict need not be kept)
-	s = append(s, Op(txscript.OP_IF),
-		Num(3), Op(txscript.OP_PICK), Op(txscript.OP_CHECKLOCKTIMEVERIFY),
-		Op(txscript.OP_DROP),
-		Num(10), Op(txscript.OP_PICK), Op(txscript.OP_CHECKSIGVERIFY))
+	s = append(s, Op(txscript.OP_IF), Num(3), Op(txscript.OP_PICK))
+	s = append(s, midLockTime()...)
+	s = append(s, Num(10), Op(txscript.OP_PICK),
+		Op(txscript.OP_CHECKSIGVERIFY))
 	s = append(s, midPadz()...)
 	s = append(s, Num(6), Op(txscript.OP_PICK), Op(txscript.OP_EQUALVERIFY),
 		Op(txscript.OP_ELSE), Num(11), Op(txscript.OP_PICK),

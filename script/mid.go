@@ -107,12 +107,22 @@ func midRepeat(toks []Token, n int) []Token {
 // minimal non-negative CScriptNum. OP_ABS re-encodes |x| minimally, so the
 // comparison also rejects a negative zero and every non-minimal encoding
 // whatever the MINIMALDATA policy. It guards every witness-supplied number
-// that enters a sum (a sibling sum, a leaf amount, a joined sum): a
+// that enters a sum (a sibling sum, a leaf amount, a joined sum), and the
+// others spec 10.6 lists: a
 // four-byte number with its top bit set is negative under CScriptNum and
 // would otherwise pass PADZ as the le32 of a value in [2^31, 2^32).
 func midNonneg() []Token {
 	return []Token{Op(txscript.OP_DUP), Op(txscript.OP_DUP),
 		Op(txscript.OP_ABS), Op(txscript.OP_EQUALVERIFY)}
+}
+
+// midLockTime is the lock-time check of evict_after: [x] -> []. NONNEG
+// comes first because OP_CHECKLOCKTIMEVERIFY rejects a negative number but
+// reads a negative zero as lock time 0, and PADZ accepts its bytes as the
+// field of a leaf due at 128, 32,768 or 8,388,608 (spec 10.6).
+func midLockTime() []Token {
+	return append(midNonneg(), Op(txscript.OP_CHECKLOCKTIMEVERIFY),
+		Op(txscript.OP_DROP))
 }
 
 // midPadz is the PADZ gadget: [x z w] -> [le32(x)].
@@ -385,10 +395,11 @@ func midTowerAuth(treeID [32]byte) []Token {
 func midExitAuth(tower bool, treeID [32]byte) []Token {
 	s := []Token{
 		Op(txscript.OP_DUP), Op(txscript.OP_TOALTSTACK), Op(txscript.OP_IF),
-		Num(3), Op(txscript.OP_PICK), Op(txscript.OP_CHECKLOCKTIMEVERIFY),
-		Op(txscript.OP_DROP),
-		Num(10), Op(txscript.OP_PICK), Op(txscript.OP_CHECKSIGVERIFY),
+		Num(3), Op(txscript.OP_PICK),
 	}
+	s = append(s, midLockTime()...)
+	s = append(s, Num(10), Op(txscript.OP_PICK),
+		Op(txscript.OP_CHECKSIGVERIFY))
 	s = append(s, midPadz()...)
 	s = append(s, Num(6), Op(txscript.OP_PICK), Op(txscript.OP_EQUALVERIFY),
 		Op(txscript.OP_ELSE))
@@ -825,9 +836,9 @@ func midEvictLeafStep(operatorKey [32]byte, pay []Token) []Token {
 	s := []Token{
 		Op(txscript.OP_SWAP), Op(txscript.OP_IF),
 		Op(txscript.OP_TOALTSTACK),
-		Num(2), Op(txscript.OP_PICK), Op(txscript.OP_CHECKLOCKTIMEVERIFY),
-		Op(txscript.OP_DROP),
+		Num(2), Op(txscript.OP_PICK),
 	}
+	s = append(s, midLockTime()...)
 	s = append(s, midPadz()...)
 	s = append(s, []Token{
 		Num(6), Op(txscript.OP_PICK), Op(txscript.OP_EQUALVERIFY),

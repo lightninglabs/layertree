@@ -1947,8 +1947,8 @@ class PendingMidWorld:
                                    self._nonce(label), seq))
 
 
-def _merge_case_mid(pw, s_slot, t_slot, P, L, X, preimage=None, signer="operator-owner", flag=None,
-                    tree_id=TREE_ID, msg_target=None, msg_x=None, mutate=None):
+def _merge_case_mid(pw, s_slot, t_slot, P, L, Y, preimage=None, signer="operator-owner", flag=None,
+                    tree_id=TREE_ID, msg_y=None, vsig=None, mutate=None):
     """A MID CLAIM^m (or CLAIM^hm with a preimage) redemption against the
     pair, as test_scripts._merge_case: returns (witness, ctx, new tree)."""
     w = pw.w
@@ -1956,25 +1956,24 @@ def _merge_case_mid(pw, s_slot, t_slot, P, L, X, preimage=None, signer="operator
     root = w.tree.root()
     t1 = w.clone()
     try:
-        lt.apply_merge(t1, s_slot, t_slot, X)
+        lt.apply_merge(t1, s_slot, t_slot, Y)
     except AssertionError:
         # an invalid merge, for a negative: the tree the transaction claims
-        d = X - L.amount
-        t1.leaves[t_slot] = L.with_amount_seq(X, L.seq)
-        if P.amount - d > 0:
-            t1.leaves[s_slot] = P.with_amount_seq(P.amount - d, P.seq)
+        t1.leaves[t_slot] = L.with_amount_seq(max(L.amount + P.amount - Y, 0), L.seq)
+        if Y > 0:
+            t1.leaves[s_slot] = P.with_amount_seq(Y, P.seq)
         else:
             t1.leaves.pop(s_slot, None)
     r1 = t1.root()
     ctx = w.ctx([(r1[1], w.spk(r1))], (600, P2WPKH))
     ph = lt.sha256(preimage) if preimage is not None else None
-    msg = lt.voucher_m_msg(tree_id, P, msg_target or L, msg_x if msg_x is not None else X, ph)
-    body = M.w_merge(w.tree, pw.depth, s_slot, t_slot, X, t1)
+    msg = lt.voucher_m_msg(tree_id, P, msg_y if msg_y is not None else Y, ph)
+    body = M.w_merge(w.tree, pw.depth, s_slot, t_slot, Y, t1)
     if flag is not None:
         body[len(body) - 26] = flag
     if mutate:
         body = mutate(body)
-    wit = body + [schnorr_sign(msg, sk(signer))]
+    wit = body + [vsig or schnorr_sign(msg, sk(signer))]
     if preimage is not None:
         wit.append(preimage)
     return wit + [root[0], w.m], ctx, t1
@@ -1987,43 +1986,43 @@ def test_merge_mid(depth, verbose=True):
     pre = lt.sha256(b"receive-preimage")
     P = pw.pending(20_000, 700_000)
     L = pw.landing(10_000)
-    wit, ctx, t1 = _merge_case_mid(pw, 2, 3, P, L, 13_000, pre)
+    wit, ctx, t1 = _merge_case_mid(pw, 2, 3, P, L, 17_000, pre)
     it = w.run("CLAIM_HM", wit, ctx)
     check(t1.leaves[3].amount == 13_000 and t1.leaves[2].amount == 17_000 and t1.leaves[2].seq == P.seq,
-          "mid: CLAIM^hm target raised to X, source lowered by the difference, source seq unchanged")
+          "mid: CLAIM^hm source lowered to Y, target raised by the difference, source seq unchanged")
     hm_size, hm_wit = len(w.compiled["CLAIM_HM"]), sum(len(x) for x in wit)
-    w.run("CLAIM_HM", *_merge_case_mid(pw, 5, 4, P, L, 13_000, pre)[:2])
+    w.run("CLAIM_HM", *_merge_case_mid(pw, 5, 4, P, L, 17_000, pre)[:2])
     check(True, "mid: CLAIM^hm with the source on the right of the pair")
-    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 12_500)[:2])
+    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_500)[:2])
     check(True, "mid: CLAIM^m raises the target with no preimage")
     m_size = len(w.compiled["CLAIM_M"])
-    _, _, t_d = _merge_case_mid(pw, 2, 3, P, L, 30_000)
-    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 30_000)[:2])
+    _, _, t_d = _merge_case_mid(pw, 2, 3, P, L, 0)
+    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 0)[:2])
     check(2 not in t_d.leaves, "mid: CLAIM^m draining the source leaves E_0")
-    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 30_000 - lt.DUST_MIN)[:2])
+    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, lt.DUST_MIN)[:2])
     check(True, "mid: CLAIM^m leaving exactly DUST_MIN in the source")
 
-    # replay and ordering: target levels are absolute
+    # replay and ordering: the source's level is absolute
     raised = L.with_amount_seq(13_000, L.seq)
     lowered = P.with_amount_seq(17_000, P.seq)
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, lowered, raised, 13_000, pre)[:2]),
-                "mid: CLAIM^hm replayed after the target reached X")
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, lowered, raised, 11_000, pre)[:2]),
-                "mid: CLAIM^hm older, smaller target after a larger one")
+    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, lowered, raised, 17_000, pre)[:2]),
+                "mid: CLAIM^hm replayed after the source reached Y")
+    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, lowered, raised, 19_000, pre)[:2]),
+                "mid: CLAIM^hm older, higher level after a lower one")
     w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, P.with_amount_seq(19_000, 0),
-                                       L.with_amount_seq(11_000, 0), 13_000, pre)[:2])
-    check(True, "mid: CLAIM^hm newer target after an older one moves only the difference")
+                                       L.with_amount_seq(11_000, 0), 17_000, pre)[:2])
+    check(True, "mid: CLAIM^hm newer level after an older one moves only the difference")
 
     # negatives, one per rule
     expect_fail(lambda: w.run("CLAIM_HM", wit[:-3] + [lt.sha256(b"x")] + wit[-2:], ctx),
                 "mid: CLAIM^hm wrong preimage")
     expect_fail(lambda: w.run("CLAIM_HM", wit[:-3] + [pre[:31]] + wit[-2:], ctx),
                 "mid: CLAIM^hm preimage not 32 bytes")
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, P, L, 13_000, pre, signer="rcpt-exit")[:2]),
+    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, P, L, 17_000, pre, signer="rcpt-exit")[:2]),
                 "mid: CLAIM^hm voucher not by the source owner")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, tree_id=w.m)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_000, tree_id=w.m)[:2]),
                 "mid: CLAIM^m voucher over m instead of tree_id")
-    plain = _merge_case_mid(pw, 2, 3, P, L, 13_000)[0]
+    plain = _merge_case_mid(pw, 2, 3, P, L, 17_000)[0]
     expect_fail(lambda: w.run("CLAIM_HM", plain[:-2] + [pre] + plain[-2:], ctx),
                 "mid: CLAIM^hm with a plain merge voucher")
     expect_fail(lambda: w.run("CLAIM_M", wit[:-3] + wit[-2:], ctx),
@@ -2032,83 +2031,73 @@ def test_merge_mid(depth, verbose=True):
     expect_fail(lambda: w.run("CLAIM_M", plain[:-3] + [carve_sig] + plain[-2:], ctx),
                 "mid: CLAIM^m with a carve voucher over the same pair")
     stranger = pw.landing(10_000, owner=pubkey_x(sk("operator-owner")))
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, stranger, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, stranger, 17_000)[:2]),
                 "mid: CLAIM^m into a sibling the source's exit key does not own")
     elsewhere = lt.Leaf(10_000, pubkey_x(sk("mallory-exit")), pw.rcpt, pw.w.op_pk, 900_000, pw._nonce("L"), 0)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, elsewhere, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, elsewhere, 17_000)[:2]),
                 "mid: CLAIM^m into a sibling owned by the source's exit key but exiting to another key")
     flagged = pw.landing(10_000, evictor=pw.rk)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, flagged, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, flagged, 17_000)[:2]),
                 "mid: CLAIM^m into a reclaimable target")
     final_t = pw.landing(10_000, seq=M.SEQ_FINAL)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, final_t, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, final_t, 17_000)[:2]),
                 "mid: CLAIM^m into a SEQ_FINAL (0x7FFFFFFF) target")
     final_s = pw.pending(20_000, 700_000, seq=M.SEQ_FINAL)
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, final_s, L, 13_000)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, final_s, L, 17_000)[:2]),
                 "mid: CLAIM^m from a SEQ_FINAL (0x7FFFFFFF) source")
     full_final = pw.landing(10_000, seq=0xFFFFFFFF)
-    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, full_final, 13_000)[:2])
+    w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, full_final, 17_000)[:2])
     check(True, "mid: a target seq of 0xFFFFFFFF is not MID's SEQ_FINAL: the merge applies")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 10_000)[:2]),
-                "mid: CLAIM^m with X not above the target's amount")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 30_001)[:2]),
-                "mid: CLAIM^m drawing more than the source holds")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 29_800)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 20_000)[:2]),
+                "mid: CLAIM^m with Y equal to the source's amount")
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 20_001)[:2]),
+                "mid: CLAIM^m with Y above the source's amount")
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 200)[:2]),
                 "mid: CLAIM^m leaving a sub-dust residual")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, flag=b"")[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_000, flag=b"")[:2]),
                 "mid: CLAIM^m with the source flag pointing at the target")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, msg_x=14_000)[:2]),
-                "mid: CLAIM^m with X other than the signed target")
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, msg_target=pw.landing(10_000, label="L-other"))[:2]),
-                "mid: CLAIM^m with a voucher naming another target body")
-    # MID numerics: X and the residual arrive as numbers with PADZ pads
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_000, msg_y=16_000)[:2]),
+                "mid: CLAIM^m with Y other than the signed level")
+    # MID numerics: Y and the target's new amount arrive as numbers with PADZ pads
 
-    def bad_x_pad(b):
-        b = list(b); i = len(b) - 20 - 2            # zx
+    def bad_y_pad(b):
+        b = list(b); i = len(b) - 20 - 2            # zy
         b[i], b[i + 1] = b[i] + b"\x00", b[i + 1][1:]
         return b
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, mutate=bad_x_pad)[:2]),
-                "mid: CLAIM^m with a malformed pad for X")
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_000, mutate=bad_y_pad)[:2]),
+                "mid: CLAIM^m with a malformed pad for Y")
 
-    def neg_x(b):
-        b = list(b); i = len(b) - 20 - 3            # xn: a minimal four-byte negative number, no pad
-        b[i], b[i + 1], b[i + 2] = NEG_X.to_bytes(4, "little"), b"", bytes(4)
+    def neg_y(b):
+        b = list(b); i = len(b) - 20 - 3            # yn: a minimal four-byte negative number, no pad
+        b[i], b[i + 1], b[i + 2] = NEG_Y.to_bytes(4, "little"), b"", bytes(4)
         return b
-    # the voucher signs le64 of the same four bytes, so only the sign of X fails
-    NEG_X = 0x810032C8
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, mutate=neg_x, msg_x=NEG_X)[:2]),
-                "mid: CLAIM^m with X a negative number")
+    # the voucher signs le64 of the same four bytes, so only the sign of Y fails
+    NEG_Y = 0x810032C8
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_000, mutate=neg_y, msg_y=NEG_Y)[:2]),
+                "mid: CLAIM^m with Y a negative number")
 
-    def bad_res_pad(b):
-        b = list(b); i = len(b) - 20 - 5            # zr
+    def bad_tgt_pad(b):
+        b = list(b); i = len(b) - 20 - 5            # zt
         b[i], b[i + 1] = b[i][1:], b[i + 1] + b"\x00"
         return b
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, mutate=bad_res_pad)[:2]),
-                "mid: CLAIM^m with a malformed pad for the residual")
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_000, mutate=bad_tgt_pad)[:2]),
+                "mid: CLAIM^m with a malformed pad for the target's new amount")
 
     def bad_amt(b):
         b = list(b); i = len(b) - 3                 # T.amt_num
         b[i] = M.scriptnum(L.amount + 256)
         return b
-    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 13_000, mutate=bad_amt)[:2]),
+    expect_fail(lambda: w.run("CLAIM_M", *_merge_case_mid(pw, 2, 3, P, L, 17_000, mutate=bad_amt)[:2]),
                 "mid: CLAIM^m with the target's amount field and number disagreeing")
-    wit_o, _, t_o = _merge_case_mid(pw, 2, 3, P, L, 13_000)
+    wit_o, _, t_o = _merge_case_mid(pw, 2, 3, P, L, 17_000)
     r_o = t_o.root()
     expect_fail(lambda: w.run("CLAIM_M", wit_o, w.ctx([(r_o[1] - 1, w.spk(r_o))], (600, P2WPKH))),
                 "mid: CLAIM^m with output 0 short")
     expect_fail(lambda: w.run("CLAIM_M", wit_o[:-1] + [lt.sha256(b"evil")], w.ctx([(r_o[1], w.spk(r_o))], (600, P2WPKH))),
                 "mid: CLAIM^m with a wrong m")
 
-    # the exact-fit funding hole and the DUST_MIN headroom that closes it
-    tight = pw.pending(3_000, 700_000)
-    w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, tight, L, 13_000, pre)[:2])
-    check(True, "mid: CLAIM^hm draining an exactly funded pending leaf")
-    expect_fail(lambda: w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, tight.with_amount_seq(3_001, 0), L, 13_000, pre)[:2]),
-                "mid: CLAIM^hm blocked by a one-satoshi top-up of an exactly funded pending leaf")
-    roomy = pw.pending(3_000 + lt.DUST_MIN, 700_000)
-    for extra in (0, 1, 50_000):
-        w.run("CLAIM_HM", *_merge_case_mid(pw, 2, 3, roomy.with_amount_seq(roomy.amount + extra, 0), L, 13_000, pre)[:2])
-    check(True, "mid: CLAIM^hm with DUST_MIN of headroom redeems after any top-up")
+    TS.merge_floor_cases("mid: CLAIM^m", pw, lambda p, l, y, **k: _merge_case_mid(pw, 2, 3, p, l, y, **k),
+                         lambda wit_, ctx_: w.run("CLAIM_M", wit_, ctx_))
     if verbose:
         print(f"MID CLAIM^m D={depth}: script {m_size} B; CLAIM^hm script {hm_size} B, witness {hm_wit} B "
               f"({len(wit)} elements), maxdepth {it.max_depth}")

@@ -343,17 +343,16 @@ def ccv_output0(depth, mode, terminal=True):
 def merge_script_msu(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=lt.DUST_MIN):
     """CLAIM^m (7.5.4), or CLAIM^hm with hashlock, under CCV + MSU.
 
-    witness (bottom..top) = proof left right src_is_left X vsig [preimage]
+    witness (bottom..top) = proof left right src_is_left Y vsig [preimage]
 
     proof is the opcode's compressed proof of the pair node at height 1
     (depth byte D - 1). Everything up to the two new leaves is FULL's
     merge_script: the voucher over H_voucher_m(tree_id || body(S) ||
-    body(T) || X [|| SHA256(preimage)]) by S.owner_key, T.owner_key ==
+    Y [|| SHA256(preimage)]) by S.owner_key, T.owner_key ==
     T.exit_key == S.exit_key (the exit-key match is one compare beyond
     FULL's script at 668bba7), neither leaf at SEQ_FINAL, T not
-    reclaimable, d = X -
-    T.amount >= 1, a residual of zero (S becomes E_0) or at least
-    DUST_MIN. Then the four leaves become 40-byte nodes, the old and new
+    reclaimable, d = S.amount - Y >= 1, and Y zero (S becomes E_0) or at
+    least DUST_MIN. Then the four leaves become 40-byte nodes, the old and new
     pair nodes are hashed in script, and one MSU call folds both over the
     pair's path. CHECK_INPUT binds the old root; output 0 is assigned the
     new root (the merge conserves the pair's total, so output 0 equals
@@ -363,19 +362,19 @@ def merge_script_msu(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=
     s = []
     if hashlock:
         s += ["OP_SIZE", 32, "OP_EQUALVERIFY", "OP_SHA256", "OP_TOALTSTACK"]    # .. v | ph
-    s += [2, "OP_ROLL", "OP_DUP", "OP_TOALTSTACK",                       # p L R X v f | [ph] f
-          "OP_NOTIF", "OP_2SWAP", "OP_SWAP", "OP_2SWAP", "OP_ENDIF",     # p S T X v
+    s += [2, "OP_ROLL", "OP_DUP", "OP_TOALTSTACK",                       # p L R Y v f | [ph] f
+          "OP_NOTIF", "OP_2SWAP", "OP_SWAP", "OP_2SWAP", "OP_ENDIF",     # p S T Y v
           3, "OP_PICK", "OP_SIZE", LEAF_LEN, "OP_EQUALVERIFY", "OP_DROP",
           2, "OP_PICK", "OP_SIZE", LEAF_LEN, "OP_EQUALVERIFY", "OP_DROP",
-          "OP_OVER", "OP_SIZE", 8, "OP_EQUALVERIFY", "OP_DROP",          # p S T X v (sizes)
-          3, "OP_PICK"] + LEAF_BODY + [3, "OP_PICK"] + LEAF_BODY + ["OP_CAT",
-          2, "OP_PICK", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]          # p S T X v (tid||bS||bT||X)
+          "OP_OVER", "OP_SIZE", 8, "OP_EQUALVERIFY", "OP_DROP",          # p S T Y v (sizes)
+          3, "OP_PICK"] + LEAF_BODY + [
+          2, "OP_PICK", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]          # p S T Y v (tid||bS||Y)
     if hashlock:
         s += ["OP_FROMALTSTACK", "OP_FROMALTSTACK", "OP_SWAP", "OP_TOALTSTACK",  # .. ph | f
               "OP_CAT"]
     s += C.F.tagged(C.F.VOUCHER_HM_PREFIX if hashlock else C.F.VOUCHER_M_PREFIX) + [
           4, "OP_PICK", OFF_OWNER_KEY, 32, "OP_SUBSTR",
-          "OP_CHECKSIGFROMSTACK", "OP_VERIFY",                           # p S T X
+          "OP_CHECKSIGFROMSTACK", "OP_VERIFY",                           # p S T Y
           "OP_OVER", OFF_OWNER_KEY, 32, "OP_SUBSTR",
           3, "OP_PICK", OFF_EXIT_KEY, 32, "OP_SUBSTR", "OP_EQUALVERIFY",  # T.owner == S.exit
           "OP_OVER", OFF_EXIT_KEY, 32, "OP_SUBSTR",
@@ -385,12 +384,12 @@ def merge_script_msu(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=
     if reclaim_key is not None:
         s += ["OP_OVER", OFF_EVICTOR_KEY, 32, "OP_SUBSTR", reclaim_key,
               "OP_EQUAL", "OP_NOT", "OP_VERIFY"]                         # T not reclaimable
-    s += ["OP_DUP", 2, "OP_PICK", 8, "OP_LEFT", "OP_SUB",                # p S T X d
+    s += [2, "OP_PICK", 8, "OP_LEFT", "OP_OVER", "OP_SUB",               # p S T Y d
           "OP_1", "OP_OVER", "OP_LESSTHANOREQUAL", "OP_VERIFY",          # d >= 1
-          3, "OP_PICK", 8, "OP_LEFT", "OP_SWAP", "OP_SUB",               # p S T X res
-          "OP_0", "OP_OVER", "OP_LESSTHANOREQUAL", "OP_VERIFY",          # res >= 0
-          ] + LE64 + [3, "OP_PICK"] + LEAF_BODY + ["OP_CAT",             # p S T X nS
-          "OP_SWAP", 2, "OP_PICK"] + LEAF_BODY + ["OP_CAT"]              # p S T nS nT
+          2, "OP_PICK", 8, "OP_LEFT", "OP_ADD"] + LE64 + [               # p S T Y le64(T.amt + d)
+          2, "OP_PICK"] + LEAF_BODY + ["OP_CAT",                         # p S T Y nT
+          "OP_SWAP", 3, "OP_PICK"] + LEAF_BODY + ["OP_CAT",              # p S T nT nS
+          "OP_SWAP"]                                                     # p S T nS nT
     # The four leaves become nodes under one hoisted TAG_LEAF prefix (LP),
     # each parked as it is made: | f nT40 nS40 oT40.
     s += [LEAF_PREFIX,                                                   # p S T nS nT LP

@@ -28,31 +28,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import layertree_ref as lt  # noqa: E402
 import layertree_msu as U  # noqa: E402
+import test_scripts as TS  # noqa: E402
+from test_scripts import check, expect_fail  # noqa: E402
 from script_sim import (Interp, ScriptError, TxContext, assemble, pubkey_x,  # noqa: E402
                         schnorr_sign)
 
-FAILS = 0
-CHECKS = 0
 P2WPKH = b"\x00\x14" + bytes(20)
-
-
-def check(cond, msg):
-    global FAILS, CHECKS
-    CHECKS += 1
-    if not cond:
-        FAILS += 1
-        print("FAIL:", msg)
-
-
-def expect_fail(fn, msg):
-    global FAILS, CHECKS
-    CHECKS += 1
-    try:
-        fn()
-    except ScriptError:
-        return
-    FAILS += 1
-    print(f"FAIL: expected failure: {msg}")
 
 
 def sk(label):
@@ -476,25 +457,24 @@ class PendingMsu:
                 (1 << self.depth) - 3: mk_leaf("dave", 30_000)}
 
 
-def _merge_case(pw, p_slot, l_slot, P, L, X, preimage=None, signer="operator-owner", flag=None,
-                msg_target=None, msg_x=None, out0_delta=0):
+def _merge_case(pw, p_slot, l_slot, P, L, Y, preimage=None, signer="operator-owner", flag=None,
+                msg_y=None, vsig=None, out0_delta=0):
     pw.tree.leaves = {p_slot: P, l_slot: L, **pw.fillers()}
     t1 = pw.clone()
-    d = X - L.amount
-    t1.leaves[l_slot] = L.with_amount_seq(max(X, 0), L.seq)
-    if P.amount - d > 0:
-        t1.leaves[p_slot] = P.with_amount_seq(P.amount - d, P.seq)
+    t1.leaves[l_slot] = L.with_amount_seq(max(L.amount + P.amount - Y, 0), L.seq)
+    if Y > 0:
+        t1.leaves[p_slot] = P.with_amount_seq(Y, P.seq)
     else:
         t1.leaves.pop(p_slot, None)
     r1 = t1.root()
     ctx = pw.ctx([(r1[1] + out0_delta, pw.spk(r1))])
     ph = lt.sha256(preimage) if preimage is not None else None
-    msg = lt.voucher_m_msg(PENDING_TREE_ID, P, msg_target or L, msg_x if msg_x is not None else X, ph)
-    vsig = schnorr_sign(msg, sk(signer))
+    msg = lt.voucher_m_msg(PENDING_TREE_ID, P, msg_y if msg_y is not None else Y, ph)
+    vsig = vsig or schnorr_sign(msg, sk(signer))
     left, right = (P, L) if p_slot % 2 == 0 else (L, P)
     f = flag if flag is not None else (b"\x01" if p_slot % 2 == 0 else b"")
     proof = build_proof(pw.tree, min(p_slot, l_slot), pw.depth, height=1)
-    wit = [proof, left.serialize(), right.serialize(), f, lt.le64(X), vsig]
+    wit = [proof, left.serialize(), right.serialize(), f, lt.le64(Y), vsig]
     if preimage is not None:
         wit.append(preimage)
     return wit, ctx, t1
@@ -505,73 +485,69 @@ def test_merge_msu(pw):
     pre = lt.sha256(b"receive-preimage")
     P = pw.pending(20_000, 700_000)
     L = pw.landing(10_000)
-    wit, ctx, t1 = _merge_case(pw, 2, 3, P, L, 13_000, pre)
+    wit, ctx, t1 = _merge_case(pw, 2, 3, P, L, 17_000, pre)
     it = pw.run("CLAIM_HM", wit, ctx)
     check(t1.leaves[3].amount == 13_000 and t1.leaves[2].amount == 17_000,
-          "msu CLAIM^hm: target raised to X, source lowered by the difference")
+          "msu CLAIM^hm: source lowered to Y, target raised by the difference")
     sizes = {"CLAIM_HM": (len(pw.compiled["CLAIM_HM"]), wit, it.cost)}
-    pw.run("CLAIM_HM", *_merge_case(pw, 5, 4, P, L, 13_000, pre)[:2])
+    pw.run("CLAIM_HM", *_merge_case(pw, 5, 4, P, L, 17_000, pre)[:2])
     check(True, "msu CLAIM^hm with the source on the right of the pair")
-    wit_m, ctx_m, _ = _merge_case(pw, 2, 3, P, L, 12_500)
+    wit_m, ctx_m, _ = _merge_case(pw, 2, 3, P, L, 17_500)
     it_m = pw.run("CLAIM_M", wit_m, ctx_m)
     sizes["CLAIM_M"] = (len(pw.compiled["CLAIM_M"]), wit_m, it_m.cost)
-    _, _, t_d = _merge_case(pw, 2, 3, P, L, 30_000)
-    pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 30_000)[:2])
+    _, _, t_d = _merge_case(pw, 2, 3, P, L, 0)
+    pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 0)[:2])
     check(2 not in t_d.leaves, "msu CLAIM^m draining the source leaves E_0")
-    # replay and ordering: target levels are absolute
+    # replay and ordering: the source's level is absolute
     raised, lowered = L.with_amount_seq(13_000, L.seq), P.with_amount_seq(17_000, P.seq)
-    expect_fail(lambda: pw.run("CLAIM_HM", *_merge_case(pw, 2, 3, lowered, raised, 13_000, pre)[:2]),
-                "msu CLAIM^hm replayed after the target reached X")
+    expect_fail(lambda: pw.run("CLAIM_HM", *_merge_case(pw, 2, 3, lowered, raised, 17_000, pre)[:2]),
+                "msu CLAIM^hm replayed after the source reached Y")
     pw.run("CLAIM_HM", *_merge_case(pw, 2, 3, P.with_amount_seq(19_000, 0),
-                                    L.with_amount_seq(11_000, 0), 13_000, pre)[:2])
-    check(True, "msu CLAIM^hm newer target after an older one moves only the difference")
-    # the DUST_MIN headroom survives any top-up
-    roomy = pw.pending(3_000 + lt.DUST_MIN, 700_000)
-    for extra in (0, 1, 50_000):
-        pw.run("CLAIM_HM", *_merge_case(pw, 2, 3, roomy.with_amount_seq(roomy.amount + extra, 0),
-                                        L, 13_000, pre)[:2])
-    check(True, "msu CLAIM^hm with DUST_MIN of headroom redeems after any top-up")
+                                    L.with_amount_seq(11_000, 0), 17_000, pre)[:2])
+    check(True, "msu CLAIM^hm newer level after an older one moves only the difference")
+    TS.merge_floor_cases("msu CLAIM^m", pw, lambda p, l, y, **k: _merge_case(pw, 2, 3, p, l, y, **k),
+                         lambda wit_, ctx_: pw.run("CLAIM_M", wit_, ctx_), PENDING_TREE_ID)
 
     # negatives, one per rule
     expect_fail(lambda: pw.run("CLAIM_HM", wit[:-1] + [lt.sha256(b"x")], ctx),
                 "msu CLAIM^hm wrong preimage")
     expect_fail(lambda: pw.run("CLAIM_HM", wit[:-1] + [pre[:31]], ctx),
                 "msu CLAIM^hm preimage not 32 bytes")
-    expect_fail(lambda: pw.run("CLAIM_HM", *_merge_case(pw, 2, 3, P, L, 13_000, pre, signer="rcpt-exit")[:2]),
+    expect_fail(lambda: pw.run("CLAIM_HM", *_merge_case(pw, 2, 3, P, L, 17_000, pre, signer="rcpt-exit")[:2]),
                 "msu CLAIM^hm voucher not by the source owner")
-    plain = _merge_case(pw, 2, 3, P, L, 13_000)[0]
+    plain = _merge_case(pw, 2, 3, P, L, 17_000)[0]
     expect_fail(lambda: pw.run("CLAIM_HM", plain + [pre], ctx),
                 "msu CLAIM^hm with a plain merge voucher")
     expect_fail(lambda: pw.run("CLAIM_M", wit[:-1], ctx),
                 "msu CLAIM^m with a hash-locked merge voucher")
     stranger = pw.landing(10_000, owner=pubkey_x(sk("operator-owner")))
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, stranger, 13_000)[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, stranger, 17_000)[:2]),
                 "msu CLAIM^m into a sibling the source's exit key does not own")
     other_exit = pw.landing_other_exit(10_000)
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, other_exit, 13_000)[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, other_exit, 17_000)[:2]),
                 "msu CLAIM^m into a sibling owned by the exit key but with another exit key")
     flagged = pw.landing(10_000, evictor=pw.rk)
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, flagged, 13_000)[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, flagged, 17_000)[:2]),
                 "msu CLAIM^m into a reclaimable target")
     final_t = pw.landing(10_000, seq=0xFFFFFFFF)
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, final_t, 13_000)[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, final_t, 17_000)[:2]),
                 "msu CLAIM^m into a SEQ_FINAL target")
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 10_000)[:2]),
-                "msu CLAIM^m with X not above the target's amount")
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 30_001)[:2]),
-                "msu CLAIM^m drawing more than the source holds")
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 29_800)[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 20_000)[:2]),
+                "msu CLAIM^m with Y equal to the source's amount")
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 20_001)[:2]),
+                "msu CLAIM^m with Y above the source's amount")
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 200)[:2]),
                 "msu CLAIM^m leaving a sub-dust residual")
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 13_000, flag=b"")[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 17_000, flag=b"")[:2]),
                 "msu CLAIM^m with the source flag pointing at the target")
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 13_000, msg_x=14_000)[:2]),
-                "msu CLAIM^m with X other than the signed target")
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 13_000, out0_delta=-1)[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 17_000, msg_y=16_000)[:2]),
+                "msu CLAIM^m with Y other than the signed level")
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 17_000, out0_delta=-1)[:2]),
                 "msu CLAIM^m with output 0 short")
-    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 13_000, out0_delta=1)[:2]),
+    expect_fail(lambda: pw.run("CLAIM_M", *_merge_case(pw, 2, 3, P, L, 17_000, out0_delta=1)[:2]),
                 "msu CLAIM^m with output 0 long")
     # stale root: the proof is for a tree the input does not commit to
-    w_st, _, t_st = _merge_case(pw, 2, 3, P, L, 13_000)
+    w_st, _, t_st = _merge_case(pw, 2, 3, P, L, 17_000)
     other = pw.clone()
     del other.leaves[9]
     r_st = t_st.root()
@@ -580,7 +556,7 @@ def test_merge_msu(pw):
     # the opcode's empty chain starts at E_0: a height-1 proof that omits its
     # empty siblings E_{1+k} folds to the wrong root, so the pair's proof
     # supplies them (the start-height note in design/native-opcodes.md)
-    w_lv, ctx_lv, _ = _merge_case(pw, 2, 3, P, L, 13_000)
+    w_lv, ctx_lv, _ = _merge_case(pw, 2, 3, P, L, 17_000)
     w_lv[0] = build_proof(pw.tree, 2, pw.depth, height=1, level_empties=True)
     check(len(w_lv[0]) < len(wit[0]), "msu height-1 proof: omitting E_{1+k} would shorten it")
     expect_fail(lambda: pw.run("CLAIM_M", w_lv, ctx_lv),
@@ -1276,7 +1252,6 @@ def test_quarantine():
     compiled script in spec/golden.json; and the default interpreter
     refuses it (test_opcode's guard check)."""
     import json
-    import test_scripts as TS
     import test_mid as TM
     import test_min as TN
     import test_ccv as TC
@@ -1307,27 +1282,26 @@ def test_quarantine():
 
 
 def main():
-    global FAILS, CHECKS
     print("OP_MERKLESUMUPDATE (HYPOTHETICAL measurement; never a tier)")
     test_opcode()
-    print(f"  opcode units: {CHECKS} checks so far")
-    before = CHECKS
+    print(f"  opcode units: {TS.CHECKS} checks so far")
+    before = TS.CHECKS
     test_quarantine()
-    print(f"  quarantine: {CHECKS - before} checks")
+    print(f"  quarantine: {TS.CHECKS - before} checks")
     all_sizes = {}
     for depth, profile in ((4, "D"), (16, "D"), (8, "S"), (32, "S")):
-        before = CHECKS
+        before = TS.CHECKS
         sizes = test_scripts(depth, profile)
         all_sizes[(profile, depth)] = sizes
-        print(f"  {profile}/{depth}: {CHECKS - before} checks")
-    before = CHECKS
+        print(f"  {profile}/{depth}: {TS.CHECKS - before} checks")
+    before = TS.CHECKS
     pw = PendingMsu(8)
     merge = test_merge_msu(pw)
     reclaim = test_reclaim_msu(pw)
     rewrite = test_rewrite_msu(pw)
     exit_ = test_landing_exit_msu(pw)
-    print(f"  pending-leaf receive D/8: {CHECKS - before} checks")
-    before = CHECKS
+    print(f"  pending-leaf receive D/8: {TS.CHECKS - before} checks")
+    before = TS.CHECKS
     cw = CohortMsu(8)
     upd = test_update_msu(cw)
     joins = test_join_h_msu(cw)
@@ -1338,7 +1312,7 @@ def main():
         check(len(deep.compiled["UPDATE"]) == len(cw.compiled["UPDATE"]),
               f"msu UPDATE script is {len(cw.compiled['UPDATE'])} B at D=8 and D={d}")
     check(len(cw.compiled["JOIN_2"]) == len(cw.compiled["JOIN_4"]), "msu JOIN_h script is the same size at every h")
-    print(f"  UPDATE, JOIN_h, EVICT_SUBTREE_h, plain REWRITE_h D/8: {CHECKS - before} checks")
+    print(f"  UPDATE, JOIN_h, EVICT_SUBTREE_h, plain REWRITE_h D/8: {TS.CHECKS - before} checks")
     print("\nMeasured (script / witness bytes, varops):")
     for (profile, depth), sizes in all_sizes.items():
         for k, (sl, wl, cost) in sizes.items():
@@ -1397,8 +1371,8 @@ def main():
               + f"{dense[f'RW_{h}'][1]:>14,}   (amount-only elements)")
         print(f"  {'  per changed leaf':24}" + "".join(f"{r[f'RW_{h}'][3]:>12,.1f}" for r in rows2)
               + f"{dense[f'RW_{h}'][1] / (1 << h):>14,.1f}")
-    print(f"\n{CHECKS} checks, {FAILS} failures")
-    return 1 if FAILS else 0
+    print(f"\n{TS.CHECKS} checks, {TS.FAILS} failures")
+    return 1 if TS.FAILS else 0
 
 
 if __name__ == "__main__":

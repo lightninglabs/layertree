@@ -36,6 +36,12 @@ type TreeState struct {
 	Options  Options
 	TapTree  *TapTree
 	OutPoint wire.OutPoint
+
+	// Ledger is the operator's record of the merge vouchers and raises
+	// it has signed. An operator of a merge-capable tree must set it
+	// before building a transition it will co-sign. A member or a tower
+	// signs nothing for the operator and leaves it nil.
+	Ledger *FloorLedger
 }
 
 // checkTreeDepth ensures a tree has a valid depth in [1, MaxTreeDepth].
@@ -557,6 +563,9 @@ func BuildJoin(st *TreeState, height int, index uint64,
 	if err := r.checkTotals(st.Tree, next); err != nil {
 		return nil, nil, err
 	}
+	if err := st.approveWrite(r, next); err != nil {
+		return nil, nil, err
+	}
 
 	in := st.input(r)
 	node := next.Subtree(height, index)
@@ -620,6 +629,9 @@ func BuildJoinK(st *TreeState, joins []PlacedLeaf, opts *TxOpts) (*Spend,
 		next.Leaves[j.Pos] = j.Leaf
 	}
 	if err := r.checkTotals(st.Tree, next); err != nil {
+		return nil, nil, err
+	}
+	if err := st.approveWrite(r, next); err != nil {
 		return nil, nil, err
 	}
 
@@ -709,15 +721,12 @@ func buildUpdate(st *TreeState, pos uint64, newLeaf *tree.Leaf,
 	if err := st.checkPos(r, pos, newLeaf); err != nil {
 		return nil, nil, err
 	}
-	if r.merge && !r.reclaimable(old) && old.Seq != r.tier.SeqFinal() &&
-		newLeaf.Amount < old.Amount && newLeaf.Seq <= old.Seq {
-
-		return nil, nil, errors.New("txn: decreasing a leaf on a " +
-			"merge-capable tree must advance seq (spec 7.5.4, 9.5)")
-	}
 	next := st.Tree.Clone()
 	next.Leaves[pos] = newLeaf
 	if err := r.checkTotals(st.Tree, next); err != nil {
+		return nil, nil, err
+	}
+	if err := st.approveWrite(r, next); err != nil {
 		return nil, nil, err
 	}
 
@@ -964,6 +973,10 @@ func buildCarve(st *TreeState, srcPos, claimPos uint64, claim *tree.Leaf,
 		return nil, nil, fmt.Errorf("txn: claim leaf: %w", err)
 	}
 	if err := st.checkPos(r, claimPos, claim); err != nil {
+		return nil, nil, err
+	}
+
+	if err := st.approveClaim(r, claim); err != nil {
 		return nil, nil, err
 	}
 

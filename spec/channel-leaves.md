@@ -3,8 +3,8 @@
 ```
 Title:    LayerTree Channel Leaves
 Status:   Draft (normative appendix; spec/layertree.md 9.8 summarises it)
-Version:  0.6.0
-Requires: spec/layertree.md 0.16.0, FULL or MID tier (section C.7)
+Version:  0.7.0
+Requires: spec/layertree.md 0.17.0, FULL or MID tier (section C.7)
 License:  BSD-3-Clause
 ```
 
@@ -647,15 +647,28 @@ first. In the unpinned cooperative-relay case (`kappa = 25`, `beta = 0`,
 channel leaves. However, tree transitions use `nVersion = 2` and leave extra
 change and payout outputs unconstrained (7.1 rule 7), so any participant can
 attach a large unconfirmed child (up to about 99 kvB) to an unconfirmed
-transition's change or payout output, saturating Bitcoin Core's 101 kvB
-descendant and cluster size limit, blocking mempool children of `vout[0]`
-until that transition confirms, and collapsing `kappa` from `25` to `1`
-(10.5). Where an uncooperative party can stuff descendants, implementations
-MUST size worst-case HTLC admission budgets under `kappa = 1`
-(`beta + q <= G_exit / Delta_L - 1`, at most 71 queued channel leaves per
-tree output at `G_exit = 72` and `Delta_L = 1`), or MUST pre-detach cohorts
-(`DETACH_h`, 7.10) into smaller tree outputs whose `kappa = 1` drain bound
-fits `G_exit` before accepting long-lived HTLCs (C.9.5, 10.5).
+transition's change or payout output that it controls, saturating Bitcoin
+Core's 101 kvB descendant and cluster size limit, blocking mempool children
+of `vout[0]` until that transition confirms, and collapsing `kappa` from
+`25` to `1` (10.5). Where an uncooperative party can do this,
+implementations MUST size HTLC admission under `kappa = 1`, with
+
+```
+beta + q  <=  G_exit / Delta_L - 1
+```
+
+or MUST pre-detach cohorts (`DETACH_h`, 7.10) into tree outputs that each
+satisfy it, before accepting long-lived HTLCs (C.9.5). At `G_exit = 72` and
+`Delta_L = 1` the right-hand side is 71, and that is the budget for `beta`
+and `q` together, **not** a number of channel leaves. Each pinning
+transition is itself a conflicting spend and counts in `beta` (10.5), so
+`beta = 0` MUST NOT be used for this bound: an adversary that can afford
+`beta = 20` leaves room for 51 queued leaves, and one that can afford 72
+leaves room for none. `Delta_L` MUST cover a pin that lasts several blocks:
+at `Delta_L = 3` the budget is 23. A deployment MUST state the `beta` and
+`Delta_L` it assumes and the replacement fee its members can pay. Without
+that fee there is no bound, and a detached cohort bounds only `q`: its own
+output can be pinned the same way.
 
 `beta_chan` is the channel's own contention term. An `update_m` binds to
 `U_j` for every `j < m` (C.3.3), so a counterparty holding the signed
@@ -1295,11 +1308,12 @@ which HTLC deadlines continue to run (C.4.4). That figure is an unpinned
 cooperative-case drain time, not an adversarial bound: the counterparty of a
 channel leaf is normally the operator, which can both issue competing spends
 of the tree output (`beta`) and stuff descendants on unconfirmed transitions
-(`kappa = 1`), so worst-case HTLC deadline safety requires sizing
-`beta + leaves <= (G_exit / Delta_L - 1) · kappa` at `kappa = 1` (at most 71
-queued channel leaves per tree UTXO at `G_exit = 72`, `Delta_L = 1`, `beta =
-0`, or pre-detaching cohorts via `DETACH_h` before accepting long-lived
-HTLCs, C.4.4). Operators SHOULD size trees accordingly and SHOULD prefer
+(`kappa = 1`), so worst-case HTLC deadline safety requires
+`beta + leaves <= G_exit / Delta_L - 1`, with every pinning transition
+counted in `beta` and `Delta_L` covering pins that last several blocks, or
+pre-detaching cohorts via `DETACH_h` until each output satisfies it
+(C.4.4, which works the figures). Operators SHOULD size trees accordingly
+and SHOULD prefer
 cooperative `EXIT_K` batching whenever users are responsive.
 
 ### C.9.6 Fee bumping and pinning

@@ -295,14 +295,6 @@ func BuildRewrite(st *TreeState, height int, index uint64,
 			if err := new.Validate(); err != nil {
 				return nil, nil, fmt.Errorf("txn: position %d: %w", pos, err)
 			}
-			if r.merge && old != nil && !r.reclaimable(old) &&
-				old.Seq != r.tier.SeqFinal() &&
-				new.Amount < old.Amount && new.Seq <= old.Seq {
-
-				return nil, nil, fmt.Errorf("txn: position %d: "+
-					"decreasing a leaf on a merge-capable tree "+
-					"must advance seq (spec 7.5.4, 9.5)", pos)
-			}
 			next.Leaves[pos] = new
 		} else {
 			delete(next.Leaves, pos)
@@ -335,17 +327,13 @@ func BuildRewrite(st *TreeState, height int, index uint64,
 		}
 		// The cheapest new element that says the same: the marker for an
 		// unchanged leaf, the amount alone when only the amount differs
-		// from the old leaf (never used for a decrease of a merge-target
-		// leaf on a merge-capable tree), the whole leaf otherwise.
+		// from the old leaf, the whole leaf otherwise.
 		switch {
 		case old != nil && new != nil &&
 			bytes.Equal(old.Serialize(), new.Serialize()):
 
 			block = append(block, r.rewriteMarker())
-		case amountOnlyChange(old, new) &&
-			(!r.merge || new.Amount > old.Amount ||
-				r.reclaimable(old) || old.Seq == r.tier.SeqFinal()):
-
+		case amountOnlyChange(old, new):
 			block = append(block, r.amountOnlyElement(new.Amount)...)
 		default:
 			block = append(block, r.slot(new, false)...)
@@ -358,6 +346,9 @@ func BuildRewrite(st *TreeState, height int, index uint64,
 		return nil, nil, errors.New("txn: the rewrite changes nothing")
 	}
 	if err := r.checkTotals(cur, next); err != nil {
+		return nil, nil, err
+	}
+	if err := st.approveWrite(r, next); err != nil {
 		return nil, nil, err
 	}
 

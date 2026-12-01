@@ -394,4 +394,68 @@ theorem voucher_survives_detach {π : Params} {d h : Nat} (v : Voucher) (T : Tre
       (detach_partition T.tree p).1 q |>.2] at hl'
     cases hl'
 
+/-- **What a detach does to a voucher that can be redeemed** (7.5 rule 3, 7.10,
+10.3). `voucher_survives_detach` is about the message and the source leaf only.
+Executing a redemption also needs somewhere to put the claim leaf: after the
+detach, a voucher that met the checks of `Redeemable` can be redeemed exactly
+when it draws the whole balance or the *cohort* has an empty position. The
+parent's empty positions no longer count. -/
+theorem voucher_detach_canRedeem_iff {π : Params} {d h : Nat} (v : Voucher) (T : TreeOutput d)
+    (p : Pos d h) (q : Pos h 0) (l : Leaf) (hl : T.tree.get (p.append q) = some l)
+    (hr : v.Redeemable π T (p.append q)) :
+    v.CanRedeem π (T.detachChild p) q ↔
+      (v.claim.amount = l.amount ∨ ∃ q₂ : Pos h 0, (T.tree.getSub p).get q₂ = none) := by
+  have hl' : (T.detachChild p).tree.get q = some l := by
+    show (T.tree.getSub p).get q = some l
+    rw [(detach_partition T.tree p).1 q |>.1]; exact hl
+  rw [Voucher.canRedeem_iff v _ q l hl']
+  exact ⟨fun hc => hc.2, fun hc => ⟨(voucher_survives_detach v T p q hr).1, hc⟩⟩
+
+/-- **The operator can freeze a partial voucher alone** (issue 35): the parent
+has an empty position, so the voucher can be redeemed, and detaching the full
+cohort its source is in leaves it with none. `DETACH_h` needs only the
+operator's signature. -/
+theorem partial_voucher_frozen_by_detach {π : Params} {d h : Nat} (v : Voucher)
+    (T : TreeOutput d) (p : Pos d h) (q : Pos h 0) (l : Leaf)
+    (hl : T.tree.get (p.append q) = some l) (hr : v.Redeemable π T (p.append q))
+    (hpartial : v.claim.amount ≠ l.amount)
+    (hempty : ∃ p₂ : Pos d 0, T.tree.get p₂ = none)
+    (hfull : ∀ q₂ : Pos h 0, (T.tree.getSub p).get q₂ ≠ none) :
+    v.CanRedeem π T (p.append q) ∧ ¬ v.CanRedeem π (T.detachChild p) q := by
+  refine ⟨(Voucher.canRedeem_iff v T _ l hl).2 ⟨hr, Or.inr hempty⟩, fun hc => ?_⟩
+  rcases (voucher_detach_canRedeem_iff v T p q l hl hr).1 hc with ha | ⟨q₂, hq₂⟩
+  · exact hpartial ha
+  · exact hfull q₂ hq₂
+
+/-! ## Full drains -/
+
+/-- **A full drain into its own slot is allowed, and writes the claim leaf as it
+is** (7.5 rules 2 and 3). Step 1 empties the position, so step 2 may fill it,
+and nothing relates the claim leaf's `seq` to the source's. This is what
+`apply_claim` must compute when both slots are the same. -/
+theorem full_drain_same_slot {π : Params} {d : Nat} (t : Tree d) (p : Pos d 0) (src c : Leaf)
+    (hsrc : t.get p = some src) (hok : CarveOk π src c) (hfull : c.amount = src.amount) :
+    (Trans.claim p p src c).Pre π t ∧ (Trans.split p p src c).Pre π t ∧
+      (Trans.claim p p src c).apply t = t.set p (some c) := by
+  have he : (t.set p (claimedSource src c.amount)).get p = none := by
+    rw [hfull, claimedSource_full, Tree.get_set]
+  refine ⟨⟨hsrc, hok, he⟩, ⟨hsrc, hok, he⟩, ?_⟩
+  simp only [Trans.apply, carveTree, Tree.set, Tree.setSub_setSub]
+
+/-- **So an owner can bring an old body back without the operator**: splitting
+`src`'s whole balance into its own slot at any lower `seq` is accepted, and the
+tree then holds `src` at that `seq`. `SPLIT` takes no operator signature, so
+the identity rule of 9.5 cannot refuse this one. It can only record it. -/
+theorem full_drain_lowers_seq {π : Params} {d : Nat} (t : Tree d) (p : Pos d 0) (src : Leaf)
+    (s : Nat) (hsrc : t.get p = some src) (hlt : src.seq < π.seqFinal)
+    (hdust : π.dustMin ≤ src.amount) :
+    (Trans.split p p src { src with seq := s }).Pre π t ∧
+      ((Trans.split p p src { src with seq := s }).apply t).get p =
+        some { src with seq := s } := by
+  have hok : CarveOk π src { src with seq := s } :=
+    { amount_le := Nat.le_refl _, seq_lt := hlt, evictorKey_eq := rfl
+      evictAfter_le := Nat.le_refl _, claim_dust := hdust, residual_dust := Or.inl rfl }
+  refine ⟨(full_drain_same_slot t p src _ hsrc hok rfl).2.1, ?_⟩
+  simp only [Trans.apply, carveTree, Tree.get_set]
+
 end LayerTree

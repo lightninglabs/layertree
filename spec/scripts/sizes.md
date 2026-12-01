@@ -99,14 +99,14 @@ add 41 bytes per additional non-empty sibling (about log2 N in total); the S/655
 | D/subtree | 16 | REWRITE_6 (64 positions, top-up) | 18236 | 15387 | 129 | 33752 | 5227781 | 1 |
 | D/subtree | 16 | REWRITE_6 (64 positions, top-up, amount-only elements) | 18236 | 8475 | 129 | 26840 | 5294085 | 1 |
 | D/subtree | 16 | DETACH_8 | 1548 | 497 | 129 | 2174 | 3152083 | 1 |
-| MID/D | 16 | EXIT_1 (owner) | 3367 | 978 | 129 | 4474 | n/a (0xC0) | 1 |
-| MID/D | 16 | EXIT_1 (evict) | 3367 | 979 | 129 | 4475 | n/a (0xC0) | 1 |
+| MID/D | 16 | EXIT_1 (owner) | 3371 | 978 | 129 | 4478 | n/a (0xC0) | 1 |
+| MID/D | 16 | EXIT_1 (evict) | 3371 | 979 | 129 | 4479 | n/a (0xC0) | 1 |
 | MID/D | 16 | JOIN_2 | 2884 | 794 | 129 | 3807 | n/a (0xC0) | 1 |
 | MID/D | 16 | JOINK_2 | 5885 | 1637 | 129 | 7651 | n/a (0xC0) | 1 |
 | MID/D | 16 | UPDATE | 3479 | 1156 | 129 | 4764 | n/a (0xC0) | 2 |
 | MID/D | 16 | CLAIM | 6530 | 1840 | 129 | 8499 | n/a (0xC0) | 1 |
-| MID/S | 31 | EXIT_1 (owner) | 9402 | 796 | 129 | 10327 | n/a (0xC0) | 1 |
-| MID/S | 31 | EXIT_1 (evict) | 9402 | 797 | 129 | 10328 | n/a (0xC0) | 1 |
+| MID/S | 31 | EXIT_1 (owner) | 9406 | 796 | 129 | 10331 | n/a (0xC0) | 1 |
+| MID/S | 31 | EXIT_1 (evict) | 9406 | 797 | 129 | 10332 | n/a (0xC0) | 1 |
 | MID/S | 31 | JOIN_0 | 9382 | 783 | 129 | 10294 | n/a (0xC0) | 1 |
 | MID/S | 31 | JOINK_2 | 18241 | 1433 | 129 | 19803 | n/a (0xC0) | 1 |
 | MID/S | 31 | UPDATE | 9525 | 1002 | 129 | 10656 | n/a (0xC0) | 2 |
@@ -121,13 +121,13 @@ add 41 bytes per additional non-empty sibling (about log2 N in total); the S/655
 | MID/D | 16 | CLAIM_HX | 6542 | 1933 | 129 | 8604 | n/a (0xC0) | 2 |
 | MID/S | 31 | CLAIM_X | 18604 | 1483 | 129 | 20216 | n/a (0xC0) | 2 |
 | MID/S | 31 | CLAIM_HX | 18612 | 1515 | 129 | 20256 | n/a (0xC0) | 2 |
-| MID/D | 16 | EXIT_1_TOWER | 3488 | 978 | 129 | 4595 | n/a (0xC0) | 1 |
-| MID/S | 31 | EXIT_1_TOWER | 9523 | 796 | 129 | 10448 | n/a (0xC0) | 1 |
+| MID/D | 16 | EXIT_1_TOWER | 3492 | 978 | 129 | 4599 | n/a (0xC0) | 1 |
+| MID/S | 31 | EXIT_1_TOWER | 9527 | 796 | 129 | 10452 | n/a (0xC0) | 1 |
 | MID/D | 16 | DETACH_8 | 2174 | 534 | 129 | 2837 | n/a (0xC0) | 1 |
-| MID/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 4169 | 1157 | 129 | 5455 | n/a (0xC0) | 1 |
-| MID/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 7977 | 2417 | 129 | 10523 | n/a (0xC0) | 1 |
-| MID/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 24169 | 7461 | 129 | 31759 | n/a (0xC0) | 1 |
-| MID/D | 16 | EVICT_SUBTREE_5 (32 positions, all occupied) | 13321 | 4907 | 129 | 18357 | n/a (0xC0) | 1 |
+| MID/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 4185 | 1157 | 129 | 5471 | n/a (0xC0) | 1 |
+| MID/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 8041 | 2417 | 129 | 10587 | n/a (0xC0) | 1 |
+| MID/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 24425 | 7461 | 129 | 32015 | n/a (0xC0) | 1 |
+| MID/D | 16 | EVICT_SUBTREE_5 (32 positions, all occupied) | 13449 | 4907 | 129 | 18485 | n/a (0xC0) | 1 |
 | MID/D | 16 | REWRITE_2 (4 positions, mixed) | 5047 | 1642 | 129 | 6818 | n/a (0xC0) | 3 |
 | MID/D | 16 | REWRITE_4 (16 positions, mixed) | 11556 | 4436 | 129 | 16121 | n/a (0xC0) | 10 |
 | MID/D | 16 | REWRITE_X_4 (16 positions, mixed) | 11716 | 5012 | 129 | 16857 | n/a (0xC0) | 19 |
@@ -135,7 +135,7 @@ add 41 bytes per additional non-empty sibling (about log2 N in total); the S/655
 | MID/D | 16 | REWRITE_5 (32 positions, exit) | 20522 | 6851 | 129 | 27502 | n/a (0xC0) | 33 |
 | MID/D | 16 | REWRITE_5 (32 positions, top-up) | 20522 | 8739 | 129 | 29390 | n/a (0xC0) | 1 |
 | MID/D | 16 | REWRITE_5 (32 positions, top-up, amount-only slots) | 20522 | 5027 | 129 | 25678 | n/a (0xC0) | 1 |
-| MIN/D | 16 | EXIT_1 (owner) | 3664 | 1175 | 129 | 4968 | n/a (0xC0) | 2 |
+| MIN/D | 16 | EXIT_1 (owner) | 3668 | 1175 | 129 | 4972 | n/a (0xC0) | 2 |
 | MIN/D | 16 | SPLIT | 6683 | 2018 | 129 | 8830 | n/a (0xC0) | 2 |
 | CCV/D | 16 | EXIT_1 (owner) | 1722 | 838 | 129 | 2689 | 2319297 | 1 |
 | CCV/D | 16 | EXIT_1 (evict) | 1722 | 839 | 129 | 2690 | 2319708 | 1 |
@@ -156,26 +156,26 @@ add 41 bytes per additional non-empty sibling (about log2 N in total); the S/655
 | CCV/S | 32 | EXIT_2 | 9460 | 566 | 129 | 10155 | 4819006 | 2 |
 | CCV/S | 32 | UPDATE_X | 4983 | 547 | 129 | 5659 | 3431860 | 3 |
 | CCV/S | 32 | SPLIT | 9478 | 419 | 129 | 10026 | 3332803 | 1 |
-| CCV-c0/D | 16 | EXIT_1 (owner, c0) | 3005 | 914 | 129 | 4048 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EXIT_1 (evict, c0) | 3005 | 915 | 129 | 4049 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EXIT_1 (terminal, c0) | 3005 | 904 | 129 | 4038 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EXIT_1 (owner, c0) | 3009 | 914 | 129 | 4052 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EXIT_1 (evict, c0) | 3009 | 915 | 129 | 4053 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EXIT_1 (terminal, c0) | 3009 | 904 | 129 | 4042 | n/a (0xC0) | 1 |
 | CCV-c0/D | 16 | JOIN_2 (c0) | 2519 | 730 | 129 | 3378 | n/a (0xC0) | 1 |
 | CCV-c0/D | 16 | UPDATE (c0) | 3122 | 1092 | 129 | 4343 | n/a (0xC0) | 2 |
 | CCV-c0/D | 16 | UPDATE_X (c0) | 3126 | 1156 | 129 | 4411 | n/a (0xC0) | 3 |
-| CCV-c0/D | 16 | EXIT_2 (c0) | 5886 | 1824 | 129 | 7839 | n/a (0xC0) | 2 |
-| CCV-c0/S | 31 | EXIT_1 (owner, c0) | 9040 | 732 | 129 | 9901 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | EXIT_1 (evict, c0) | 9040 | 733 | 129 | 9902 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | EXIT_1 (terminal, c0) | 9040 | 656 | 129 | 9825 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EXIT_2 (c0) | 5894 | 1824 | 129 | 7847 | n/a (0xC0) | 2 |
+| CCV-c0/S | 31 | EXIT_1 (owner, c0) | 9044 | 732 | 129 | 9905 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | EXIT_1 (evict, c0) | 9044 | 733 | 129 | 9906 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | EXIT_1 (terminal, c0) | 9044 | 656 | 129 | 9829 | n/a (0xC0) | 1 |
 | CCV-c0/S | 31 | JOIN_0 (c0) | 9017 | 719 | 129 | 9865 | n/a (0xC0) | 1 |
 | CCV-c0/S | 31 | UPDATE (c0) | 9168 | 905 | 129 | 10202 | n/a (0xC0) | 2 |
 | CCV-c0/S | 31 | UPDATE_X (c0) | 9172 | 969 | 129 | 10270 | n/a (0xC0) | 3 |
-| CCV-c0/S | 31 | EXIT_2 (c0) | 17956 | 1443 | 129 | 19528 | n/a (0xC0) | 2 |
+| CCV-c0/S | 31 | EXIT_2 (c0) | 17964 | 1443 | 129 | 19536 | n/a (0xC0) | 2 |
 | CCV/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 2346 | 987 | 129 | 3462 | 3332386 | 1 |
 | CCV/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 4966 | 2065 | 129 | 7160 | 8522510 | 1 |
 | CCV/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 15974 | 6391 | 129 | 22494 | 28379132 | 1 |
-| CCV-c0/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 3820 | 1093 | 129 | 5042 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 7676 | 2353 | 129 | 10158 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 24060 | 7397 | 129 | 31586 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 3836 | 1093 | 129 | 5058 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 7740 | 2353 | 129 | 10222 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 24316 | 7397 | 129 | 31842 | n/a (0xC0) | 1 |
 | CCV-c0/D | 16 | SPLIT | 6008 | 1757 | 129 | 7894 | n/a (0xC0) | 1 |
 | CCV-c0/S | 31 | SPLIT | 18078 | 1356 | 129 | 19563 | n/a (0xC0) | 1 |
 | CCV/D | 16 | CLAIM | 3496 | 1626 | 129 | 5251 | 2170959 | 1 |
@@ -213,5 +213,5 @@ add 41 bytes per additional non-empty sibling (about log2 N in total); the S/655
 | CCV-c0/D | 16 | REWRITE_5 (32 positions, top-up, amount-only elements) | 20293 | 4963 | 129 | 25385 | n/a (0xC0) | 1 |
 | CCV/D | 16 | EXIT_1_TOWER | 1832 | 838 | 129 | 2799 | 2331249 | 1 |
 | CCV/S | 32 | EXIT_1_TOWER | 4878 | 262 | 129 | 5269 | 2921546 | 1 |
-| CCV-c0/D | 16 | EXIT_1_TOWER | 3126 | 914 | 129 | 4169 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | EXIT_1_TOWER | 9161 | 732 | 129 | 10022 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EXIT_1_TOWER | 3130 | 914 | 129 | 4173 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | EXIT_1_TOWER | 9165 | 732 | 129 | 10026 | n/a (0xC0) | 1 |

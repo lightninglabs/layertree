@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/btcsuite/btcd/btcec/v2"
-
 	"github.com/roasbeef/layertree/tree"
 )
 
@@ -72,12 +70,12 @@ func (r rules) ccvModeFlag(inAmount int64, payouts []Payout,
 
 // mergeTail renders the part of a merge witness above its levels (spec
 // 7.5.4), below the voucher. In 0xC2 it is the pair's left and right leaf
-// records, src_is_left and le64(x). Under 0xC0 numerics it is src_is_left,
-// the PADZ pad of the source's residual, x as a minimal number with its
-// pad, and then the source block and the target block, each ten field
-// elements (tools/layertree_mid.py w_merge).
-func (r rules) mergeTail(cur *tree.Tree, srcPos, tgtPos, x,
-	residual uint64) [][]byte {
+// records, src_is_left and le64(floor). Under 0xC0 numerics it is
+// src_is_left, the PADZ pad of the target's new amount, floor as a minimal
+// number with its pad, and then the source block and the target block,
+// each ten field elements (tools/layertree_mid.py w_merge).
+func (r rules) mergeTail(cur *tree.Tree, srcPos, tgtPos, floor,
+	newTarget uint64) [][]byte {
 
 	flag := boolElem(srcPos&1 == 0)
 	src, tgt := cur.Leaves[srcPos], cur.Leaves[tgtPos]
@@ -86,11 +84,11 @@ func (r rules) mergeTail(cur *tree.Tree, srcPos, tgtPos, x,
 		var out [][]byte
 		out = append(out, r.leaf(cur.Leaves[pair<<1], false)...)
 		out = append(out, r.leaf(cur.Leaves[pair<<1|1], false)...)
-		return append(out, flag, tree.Le64(x))
+		return append(out, flag, tree.Le64(floor))
 	}
 	out := [][]byte{flag}
-	out = append(out, pad(residual)...)
-	out = append(out, r.paddedSum(x)...)
+	out = append(out, pad(newTarget)...)
+	out = append(out, r.paddedSum(floor)...)
 	out = append(out, r.leaf(src, false)...)
 	return append(out, r.leaf(tgt, false)...)
 }
@@ -121,27 +119,15 @@ func (r rules) reclaimable(l *tree.Leaf) bool {
 	return l != nil && r.reclaimKey != nil && l.EvictorKey == *r.reclaimKey
 }
 
-// SignMergeVoucher is the source owner's merge voucher for CLAIM^m (spec
-// 7.5.4), or for CLAIM^hm with a payment hash: a BIP-340 signature over
-// H_voucher_m(tree_id || body(source) || body(target) || le64(x)). x is
-// the absolute amount the target is raised to, so once the target holds x
-// the voucher moves nothing.
-func SignMergeVoucher(ownerKey *btcec.PrivateKey, treeID [32]byte, source,
-	target *tree.Leaf, x uint64, paymentHash *[32]byte) ([]byte, error) {
-
-	msg := tree.VoucherMMsg(treeID, source, target, x, paymentHash)
-	return SignSchnorr(ownerKey, msg[:])
-}
-
 // BuildMerge builds CLAIM^m (spec 7.5.4), or CLAIM^hm when preimage is
-// set, dense profile only: raise the leaf at tgtPos, the sibling of the
-// leaf at srcPos, to x, taking the difference from the source, whose seq
-// does not advance; a source drained to zero becomes E_0. The target must
-// be owned by and exit to the source's exit key, neither leaf may be at
-// SEQ_FINAL, the target may not be reclaimable, and the source's residual
-// is zero or at least DUST_MIN. Nobody signs the transaction; the voucher
-// from SignMergeVoucher is checked before anything is built.
-func BuildMerge(st *TreeState, srcPos, tgtPos, x uint64, voucherSig []byte,
+// set, dense profile only: lower the leaf at srcPos to floor and raise its
+// sibling, the leaf at tgtPos, by the difference. Neither seq advances, and
+// a source lowered to zero becomes E_0. The target must be owned by and
+// exit to the source's exit key, neither leaf may be at SEQ_FINAL, the
+// target may not be reclaimable, and floor is zero or at least DUST_MIN.
+// Nobody signs the transaction; the voucher, from
+// FloorLedger.SignMergeVoucher, is checked before anything is built.
+func BuildMerge(st *TreeState, srcPos, tgtPos, floor uint64, voucherSig []byte,
 	preimage *[32]byte, opts *TxOpts) (*Spend, *tree.Tree, error) {
 
 	r, err := st.rules()
@@ -181,37 +167,33 @@ func BuildMerge(st *TreeState, srcPos, tgtPos, x uint64, voucherSig []byte,
 	case r.reclaimable(tgt):
 		return nil, nil, errors.New("txn: the target is reclaimable " +
 			"(spec 7.5.4 rule 2)")
-	case x <= tgt.Amount:
-		return nil, nil, fmt.Errorf("txn: x %d is not above the "+
-			"target's %d (spec 7.5.4 rule 3)", x, tgt.Amount)
-	case x-tgt.Amount > src.Amount:
-		return nil, nil, fmt.Errorf("txn: the merge draws %d from a "+
-			"source of %d", x-tgt.Amount, src.Amount)
+	case floor >= src.Amount:
+		return nil, nil, fmt.Errorf("txn: the level %d is not below "+
+			"the source's %d (spec 7.5.4 rule 3)", floor, src.Amount)
 	}
-	residual := src.Amount - (x - tgt.Amount)
-	if dustMin := st.Options.DustFloor(); residual > 0 && residual < dustMin {
-		return nil, nil, fmt.Errorf("txn: the merge leaves a residual of "+
-			"%d, below DUST_MIN %d (spec 7.5.4 rule 3)", residual, dustMin)
+	if dustMin := st.Options.DustFloor(); floor > 0 && floor < dustMin {
+		return nil, nil, fmt.Errorf("txn: the merge leaves the source "+
+			"%d, below DUST_MIN %d (spec 7.5.4 rule 3)", floor, dustMin)
 	}
 	var ph *[32]byte
 	if preimage != nil {
 		h := sha256.Sum256(preimage[:])
 		ph = &h
 	}
-	msg := tree.VoucherMMsg(r.treeID, src, tgt, x, ph)
+	msg := tree.VoucherMMsg(r.treeID, src, floor, ph)
 	if err := VerifySchnorr(src.OwnerKey, msg[:], voucherSig); err != nil {
 		return nil, nil, fmt.Errorf("txn: merge voucher: %w", err)
 	}
 
 	next := cur.Clone()
 	newTgt := *tgt
-	newTgt.Amount = x
+	newTgt.Amount += src.Amount - floor
 	next.Leaves[tgtPos] = &newTgt
-	if residual == 0 {
+	if floor == 0 {
 		delete(next.Leaves, srcPos)
 	} else {
 		newSrc := *src
-		newSrc.Amount = residual
+		newSrc.Amount = floor
 		next.Leaves[srcPos] = &newSrc
 	}
 
@@ -220,7 +202,7 @@ func BuildMerge(st *TreeState, srcPos, tgtPos, x uint64, voucherSig []byte,
 	}
 
 	// Witness (spec 7.5.4): the pair's path from height 1, the pair's
-	// leaves with src_is_left and x (mergeTail), the voucher and the
+	// leaves with src_is_left and floor (mergeTail), the voucher and the
 	// preimage.
 	pair := srcPos >> 1
 	in := st.input(r)
@@ -228,7 +210,9 @@ func BuildMerge(st *TreeState, srcPos, tgtPos, x uint64, voucherSig []byte,
 	body = append(body, r.levels(
 		cur.Path(pair<<1, 1), 1, cur.Subtree(1, pair), next.Subtree(1, pair),
 	)...)
-	body = append(body, r.mergeTail(cur, srcPos, tgtPos, x, residual)...)
+	body = append(body, r.mergeTail(
+		cur, srcPos, tgtPos, floor, newTgt.Amount,
+	)...)
 	body = append(body, voucherSig)
 	if preimage != nil {
 		body = append(body, preimage[:])

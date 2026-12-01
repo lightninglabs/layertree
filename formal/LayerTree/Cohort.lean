@@ -157,6 +157,8 @@ the terminal or non-terminal `FINAL` branch for output 0 (rule 4 defers to
 evictor-key checks as `auth`. -/
 structure EvictSubtree (auth : Prop) (d h : Nat) (r : Node H) (path : List (Bool × Node H))
     (u : Tree h) (r' : Node H) (out0 : Nat) (payouts : List Payout) (terminal : Bool) : Prop where
+  /-- 7.7: compiled only for `h ≥ 1` (`Script.machineWidth_hash_iff`). -/
+  height_pos : 1 ≤ h
   steps : Steps r [Step.mk h path u.root (Tree.emptyNode h)] r'
   final : Final d r' out0 terminal
   payouts_eq : payouts = u.sweepPayouts
@@ -251,6 +253,8 @@ reclaimable and the two extra fields are vacuous. -/
 structure Rewrite (h : Nat) (π : Params) (auth : Pos h 0 → Prop) (lockTime : Nat) (r : Node H)
     (path : List (Bool × Node H)) (old new : Tree h) (r' : Node H) (out0 : Nat)
     (payouts : List Payout) : Prop where
+  /-- 7.9: compiled only for `h ≥ 1`. -/
+  height_pos : 1 ≤ h
   steps : Steps r [Step.mk h path old.root new.root] r'
   out0_eq : out0 = r'.sum
   authorised : ∀ (q : Pos h 0) (l : Leaf), old.get q = some l → new.get q ≠ some l →
@@ -430,6 +434,10 @@ carries the new sum. Rule 3: output 1 is a tree output whose root hash is
 binding-side fact (`LayerTree.Binding`). Rule 4: the operator signs. -/
 structure Detach (auth : Prop) (h : Nat) (r : Node H) (path : List (Bool × Node H))
     (sub : Node H) (r' : Node H) (out0 : Nat) (r₁ : H) (out1 : Nat) : Prop where
+  /-- 7.10: compiled only for `1 ≤ h < D`. The path has `D - h` entries, so
+  `h < D` is that it has one. -/
+  height_pos : 1 ≤ h
+  path_ne : path ≠ []
   steps : Steps r [Step.mk h path sub (Tree.emptyNode h)] r'
   out0_eq : out0 = r'.sum
   r₁_eq : r₁ = sub.hash
@@ -499,57 +507,57 @@ its deadline with no payout. As elsewhere, signatures and the payment
 hash are an opaque `auth`; the lock time of `RECLAIM_1` is a parameter,
 since the claim "only after the deadline" is about it. -/
 
-/-- The source after a merge that draws `δ` (7.5.4 rule 4): the amount
-lowered by `δ` and every other field, `seq` included, unchanged; `E_0`
-when drained. Unlike `claimedSource`, the body survives. -/
-def mergedSource (src : Leaf) (δ : Nat) : Option Leaf :=
-  if src.amount = δ then none else some { src with amount := src.amount - δ }
+/-- The source after a merge to the level `Y` (7.5.4 rule 4): `E_0` when
+`Y` is zero, otherwise the same leaf with amount `Y`. -/
+def mergedSource (src : Leaf) (Y : Nat) : Option Leaf :=
+  if Y = 0 then none else some { src with amount := Y }
 
-/-- The merged source and the draw add up to the source. -/
-theorem mergedSource_total (src : Leaf) (δ : Nat) (hδ : δ ≤ src.amount) :
-    (Tree.tip (mergedSource src δ)).total + δ = src.amount := by
+/-- The target after it: the same leaf, raised by what left the source. -/
+def mergedTarget (src tgt : Leaf) (Y : Nat) : Leaf :=
+  { tgt with amount := tgt.amount + (src.amount - Y) }
+
+/-- The merged source holds exactly the level. -/
+theorem mergedSource_total (src : Leaf) (Y : Nat) : (Tree.tip (mergedSource src Y)).total = Y := by
   unfold mergedSource
   split
-  · simp [Tree.total]; omega
-  · simp [Tree.total]; omega
+  · rename_i h; simp [Tree.total, h]
+  · simp [Tree.total]
 
 /-- The rules of 7.5.4 that relate the source `src`, the target `tgt` and
-the target amount `X`, signatures aside: the target is owned by the
-source's exit key and exits to it (rule 2, since the rule change that
-closed the leak of `Reachable.exit_value`), neither leaf is at `SEQ_FINAL` (rule 2), the
-target is not reclaimable (rule 2, vacuous without `RECLAIM_KEY`), the
-draw `δ = X − tgt.amount` is at least 1 (rule 3) and fits in the source,
-and the source's residual is zero or at least `DUST_MIN` (rule 3). That
+the source's new amount `Y`, signatures aside: the target is owned by the
+source's exit key and exits to it (rule 2), neither leaf is at
+`SEQ_FINAL` (rule 2), the target is not reclaimable (rule 2, vacuous
+without `RECLAIM_KEY`), `Y` is below the source's amount, and `Y` is
+zero or at least `DUST_MIN` (rule 3). Nothing here mentions the target's
+amount, and only its keys and `SEQ_FINAL` are read from its body. That
 the target is the source's *sibling* is not a field: it is the shape of
 the step (one pair node at height 1). -/
-structure MergeOk (π : Params) (src tgt : Leaf) (X : Nat) : Prop where
+structure MergeOk (π : Params) (src tgt : Leaf) (Y : Nat) : Prop where
   owner_eq : tgt.ownerKey = src.exitKey
   exit_eq : tgt.exitKey = src.exitKey
   src_not_final : src.seq ≠ π.seqFinal
   tgt_not_final : tgt.seq ≠ π.seqFinal
   tgt_not_reclaimable : ¬ π.Reclaimable tgt
-  raise : tgt.amount < X
-  draw_le : X - tgt.amount ≤ src.amount
-  residual_dust : X - tgt.amount = src.amount ∨ π.dustMin ≤ src.amount - (X - tgt.amount)
+  lower : Y < src.amount
+  floor_dust : Y = 0 ∨ π.dustMin ≤ Y
 
 /-- The tree after a merge at the pair `c`, source on side `b`: the source
-lowered by the draw, then the target raised to `X`. -/
-def mergeTree {d : Nat} (t : Tree d) (c : Pos d 1) (b : Bool) (src tgt : Leaf) (X : Nat) :
+lowered to `Y`, then the target raised by the difference. -/
+def mergeTree {d : Nat} (t : Tree d) (c : Pos d 1) (b : Bool) (src tgt : Leaf) (Y : Nat) :
     Tree d :=
-  (t.set (c.pairAt b) (mergedSource src (X - tgt.amount))).set (c.pairAt (!b))
-    (some { tgt with amount := X })
+  (t.set (c.pairAt b) (mergedSource src Y)).set (c.pairAt (!b)) (some (mergedTarget src tgt Y))
 
 /-- What `CLAIM^m` accepts (7.5.4): one step at height 1 whose old node is
 the pair holding `src` on side `b` and `tgt` on the other, and whose new
-node is the pair with the merged source and the target raised to `X`
-(rules 4 and 5); output 0 carries the new sum; `MergeOk`; and the
-voucher signature by `src.owner_key` over `tree_id`, both bodies and `X`
+node is the pair with the merged source and the raised target (rules 4
+and 5); output 0 carries the new sum; `MergeOk`; and the voucher
+signature by `src.owner_key` over `tree_id`, the source's body and `Y`
 (and, for `CLAIM^hm`, the preimage check) as `auth`. -/
 structure Merge (auth : Prop) (π : Params) (r : Node H) (path : List (Bool × Node H)) (b : Bool)
-    (src tgt : Leaf) (X : Nat) (r' : Node H) (out0 : Nat) : Prop where
-  ok : MergeOk π src tgt X
+    (src tgt : Leaf) (Y : Nat) (r' : Node H) (out0 : Nat) : Prop where
+  ok : MergeOk π src tgt Y
   steps : Steps r [Step.mk 1 path (Tree.pair b (some src) (some tgt)).root
-    (Tree.pair b (mergedSource src (X - tgt.amount)) (some { tgt with amount := X })).root] r'
+    (Tree.pair b (mergedSource src Y) (some (mergedTarget src tgt Y))).root] r'
   out0_eq : out0 = r'.sum
   authorised : auth
 
@@ -561,50 +569,52 @@ theorem Tree.pair_total (b : Bool) (s o : Option Leaf) :
 /-- **A merge moves value only into the source's sibling, owned by the
 source's exit key** (7.5.4). Output 0 carries the input amount
 unchanged; the pair's total is conserved; the source position held
-`src` and its sibling held `tgt`, owned by `src.exit_key`, exiting to
-it, and raised to
-exactly `X`, above its old amount; the source keeps every field but its
-amount (or becomes `E_0` when drained); the target changes in amount
-only; and every other position is untouched. -/
+`src`, above `Y`, and its sibling held `tgt`, owned by `src.exit_key` and
+exiting to it; afterwards the source holds exactly `Y` and changes in
+nothing else (or is `E_0` at zero), the target changes in amount only;
+and every other position is untouched. -/
 theorem merge_sound {auth : Prop} {π : Params} {d : Nat} (t : Tree d) (path : List (Bool × Node H))
-    (b : Bool) (src tgt : Leaf) (X : Nat) (r' : Node H) (out0 : Nat) (hwf : path.length + 1 = d)
-    (hm : Merge auth π t.root path b src tgt X r' out0) :
+    (b : Bool) (src tgt : Leaf) (Y : Nat) (r' : Node H) (out0 : Nat) (hwf : path.length + 1 = d)
+    (hm : Merge auth π t.root path b src tgt Y r' out0) :
     out0 = t.root.sum ∧ tgt.ownerKey = src.exitKey ∧ tgt.exitKey = src.exitKey ∧
-    tgt.amount < X ∧
-    (Tree.tip (mergedSource src (X - tgt.amount))).total + X = src.amount + tgt.amount ∧
+    Y < src.amount ∧
+    (Tree.tip (mergedSource src Y)).total + (mergedTarget src tgt Y).amount =
+      src.amount + tgt.amount ∧
     ∃ c : Pos d 1, t.get (c.pairAt b) = some src ∧ t.get (c.pairAt (!b)) = some tgt ∧
-      r' = (mergeTree t c b src tgt X).root ∧
-      (mergeTree t c b src tgt X).get (c.pairAt b) = mergedSource src (X - tgt.amount) ∧
-      (mergeTree t c b src tgt X).get (c.pairAt (!b)) = some { tgt with amount := X } ∧
+      r' = (mergeTree t c b src tgt Y).root ∧
+      (mergeTree t c b src tgt Y).get (c.pairAt b) = mergedSource src Y ∧
+      (mergeTree t c b src tgt Y).get (c.pairAt (!b)) = some (mergedTarget src tgt Y) ∧
       ∀ q : Pos d 0, q ≠ c.pairAt b → q ≠ c.pairAt (!b) →
-        (mergeTree t c b src tgt X).get q = t.get q := by
+        (mergeTree t c b src tgt Y).get q = t.get q := by
   have hok := hm.ok
-  have hcons : (Tree.tip (mergedSource src (X - tgt.amount))).total + X =
+  have hlow := hok.lower
+  have hcons : (Tree.tip (mergedSource src Y)).total + (mergedTarget src tgt Y).amount =
       src.amount + tgt.amount := by
-    have := mergedSource_total src (X - tgt.amount) hok.draw_le
-    have := hok.raise
+    rw [mergedSource_total]
+    simp only [mergedTarget]
     omega
   cases hm.steps with
   | cons hv hrest =>
     cases hrest
     obtain ⟨c, hold, hnew⟩ := Step.sound t (Step.mk 1 path (Tree.pair b (some src) (some tgt)).root
-      (Tree.pair b (mergedSource src (X - tgt.amount)) (some { tgt with amount := X })).root)
+      (Tree.pair b (mergedSource src Y) (some (mergedTarget src tgt Y))).root)
       r' hwf hv
     have hu : t.getSub c = Tree.pair b (some src) (some tgt) := (Tree.root_inj _ _ hold).symm
     obtain ⟨hs, ht⟩ := Tree.get_pair t c b _ _ hu
     have hr' := hnew _ rfl
     rw [Tree.setSub_pair] at hr'
     have hsum : r'.sum + (Tree.pair b (some src) (some tgt)).root.sum =
-        t.root.sum + (Tree.pair b (mergedSource src (X - tgt.amount))
-          (some { tgt with amount := X })).root.sum := Step.sum _ _ _ hv
+        t.root.sum + (Tree.pair b (mergedSource src Y)
+          (some (mergedTarget src tgt Y))).root.sum := Step.sum _ _ _ hv
     rw [Tree.root_sum (Tree.pair b _ _), Tree.root_sum (Tree.pair b _ _), Tree.pair_total,
       Tree.pair_total] at hsum
     have hne := Pos.pairAt_ne c b
-    refine ⟨?_, hok.owner_eq, hok.exit_eq, hok.raise, hcons, c, hs, ht, hr', ?_, ?_, ?_⟩
+    refine ⟨?_, hok.owner_eq, hok.exit_eq, hlow, hcons, c, hs, ht, hr', ?_, ?_, ?_⟩
     · rw [hm.out0_eq]
       have e1 : (Tree.tip (some src)).total = src.amount := rfl
       have e2 : (Tree.tip (some tgt)).total = tgt.amount := rfl
-      have e3 : (Tree.tip (some { tgt with amount := X })).total = X := rfl
+      have e3 : (Tree.tip (some (mergedTarget src tgt Y))).total =
+        (mergedTarget src tgt Y).amount := rfl
       rw [e1, e2, e3] at hsum
       omega
     · unfold mergeTree

@@ -161,12 +161,17 @@ positive four-byte value. -/
 theorem scriptNum_max31_length : (scriptNum (2 ^ 31 - 1)).length = 4 := by decide
 
 /-- **Why `0xFFFFFFFF` is not a MID marker**: the four bytes `ff ff ff ff`
-are the `CScriptNum` encoding of `−(2^31 − 1)`, and its successor
-`−(2^31 − 2)` still encodes in four bytes (`fe ff ff ff`), so `CLAIM`
-accepts it. The MID marker must therefore be `0x7FFFFFFF`
-(Appendix C.6.5; `tools/test_mid.py` exercises both values). -/
+are the `CScriptNum` encoding of `−(2^31 − 1)`, so only a check of the sign
+can tell them from a large `seq`. `NONNEG` makes that check (10.6) and no
+carve accepts them. `0x7FFFFFFF` needs no such check: its successor does not
+fit in four bytes, so the marker does not depend on `NONNEG` (Appendix
+C.6.5; `tools/test_mid.py` exercises both values). -/
 theorem scriptNum_neg_max31 : scriptNum (-(2 ^ 31 - 1)) = [0xff, 0xff, 0xff, 0xff] := by decide
 
+/-- The successor of those bytes, read as a number, is `fe ff ff ff`: as a
+`seq` it has gone **down** by one. Before `NONNEG` guarded `seq_num`, the
+carve scripts accepted this step. `Script.seqStep_unguarded_decrements` is the
+same fault at a `seq` a leaf can reach. -/
 theorem scriptNum_neg_max31_succ : scriptNum (-(2 ^ 31 - 1) + 1) = [0xfe, 0xff, 0xff, 0xff] := by
   decide
 

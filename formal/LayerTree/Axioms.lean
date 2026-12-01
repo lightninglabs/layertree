@@ -74,8 +74,10 @@ open LayerTree
 #print axioms voucher_survives_detach
 -- Receive
 #print axioms merge_body_preserved
-#print axioms merge_target_monotone
+#print axioms merge_source_monotone
 #print axioms merge_stale_rejected
+#print axioms merge_target_free
+#print axioms merge_spent_stays_spent
 #print axioms merge_no_overpay
 #print axioms merge_cycle_overpays
 #print axioms Reachable.exit_value
@@ -97,3 +99,31 @@ open LayerTree
 #print axioms Encoding.posLo_minimal_iff
 #print axioms Encoding.posLo_valid_depth_iff
 #print axioms Encoding.padz_scriptNum
+-- Voucher, executing a redemption
+#print axioms voucher_detach_canRedeem_iff
+#print axioms partial_voucher_frozen_by_detach
+#print axioms full_drain_same_slot
+#print axioms full_drain_lowers_seq
+-- Script: what the scripts check
+#print axioms Script.seqStep_claimedSource
+#print axioms Script.seqStep_unguarded_resets
+#print axioms Script.seqStep_unguarded_decrements
+#print axioms Script.mergeLevel_exact
+#print axioms Script.mergeStep_negative_zero_drains
+#print axioms Script.TreeTx.at_most_one
+#print axioms Script.join_funded
+#print axioms Script.join_unguarded_insolvent
+#print axioms Script.Msg.parse_unique
+#print axioms Script.Msg.splice
+#print axioms Script.posOk_iff
+#print axioms Script.committed_all
+#print axioms Script.committed_weaker_free
+#print axioms Script.machineWidth_hash_iff
+#print axioms Script.DetachHeight.child
+#print axioms Script.branch_increase_iff
+#print axioms Script.branch_transfer_iff
+#print axioms Script.rewrite_branch
+#print axioms Script.branch_drain
+#print axioms Script.fold_append
+#print axioms Script.join_member_can_exit
+#print axioms Script.short_proof_strands

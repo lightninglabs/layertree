@@ -1345,7 +1345,7 @@ func fullRewriteScript(depth, height int, operatorKey [32]byte,
 func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 	reclaimKey *[32]byte, dustMin uint64) []Token {
 
-	s := fullPrologue() // L R f X v [pre] | m r
+	s := fullPrologue() // L R f Y v [pre] | m r
 	if hashlock {
 		s = fullCat(s, []Token{
 			Op(ts.OP_SIZE), Num(32), Op(ts.OP_EQUALVERIFY), Op(ts.OP_SHA256),
@@ -1354,23 +1354,21 @@ func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 	}
 	s = fullCat(s,
 		[]Token{
-			Num(2), Op(ts.OP_ROLL), Op(ts.OP_DUP), Op(ts.OP_TOALTSTACK), // L R X v f | .. f
+			Num(2), Op(ts.OP_ROLL), Op(ts.OP_DUP), Op(ts.OP_TOALTSTACK), // L R Y v f | .. f
 			Op(ts.OP_NOTIF), Op(ts.OP_2SWAP), Op(ts.OP_SWAP), Op(ts.OP_2SWAP),
-			Op(ts.OP_ENDIF), // S T X v
+			Op(ts.OP_ENDIF), // S T Y v
 			Num(3), Op(ts.OP_PICK), Op(ts.OP_SIZE), Num(fullLeafLen),
 			Op(ts.OP_EQUALVERIFY), Op(ts.OP_DROP),
 			Num(2), Op(ts.OP_PICK), Op(ts.OP_SIZE), Num(fullLeafLen),
 			Op(ts.OP_EQUALVERIFY), Op(ts.OP_DROP),
 			Op(ts.OP_OVER), Op(ts.OP_SIZE), Num(8), Op(ts.OP_EQUALVERIFY),
-			Op(ts.OP_DROP), // S T X v (sizes)
+			Op(ts.OP_DROP), // S T Y v (sizes)
 			Num(3), Op(ts.OP_PICK),
 		},
 		fullLeafBody(),
-		[]Token{Num(3), Op(ts.OP_PICK)},
-		fullLeafBody(),
 		[]Token{
-			Op(OP_CAT), Num(2), Op(ts.OP_PICK), Op(OP_CAT),
-			Data(treeID[:]), Op(ts.OP_SWAP), Op(OP_CAT), // S T X v (tid||bS||bT||X)
+			Num(2), Op(ts.OP_PICK), Op(OP_CAT),
+			Data(treeID[:]), Op(ts.OP_SWAP), Op(OP_CAT), // S T Y v (tid||bS||Y)
 		},
 	)
 	prefix := fullVoucherMPrefix
@@ -1382,10 +1380,10 @@ func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 		prefix = fullVoucherHMPrefix
 	}
 	s = fullCat(s,
-		fullTagged(prefix), // S T X v msg
+		fullTagged(prefix), // S T Y v msg
 		[]Token{
 			Num(4), Op(ts.OP_PICK), Num(fullOffOwnerKey), Num(32), Op(OP_SUBSTR),
-			Op(OP_CHECKSIGFROMSTACK), Op(ts.OP_VERIFY), // S T X
+			Op(OP_CHECKSIGFROMSTACK), Op(ts.OP_VERIFY), // S T Y
 			// The target is owned by and exits to the source's exit key
 			// (one compare of tgt[8:72] = exit_key||owner_key), and neither
 			// leaf is final.
@@ -1407,23 +1405,18 @@ func FullMergeScript(depth int, treeID [32]byte, hashlock bool,
 	}
 	s = fullCat(s,
 		[]Token{
-			Op(ts.OP_DUP), Num(2), Op(ts.OP_PICK), Num(8), Op(OP_LEFT),
-			Op(ts.OP_SUB),                                                            // S T X d (d = X - tgt.amt)
+			Num(2), Op(ts.OP_PICK), Num(8), Op(OP_LEFT), Op(ts.OP_OVER),
+			Op(ts.OP_SUB),                                                            // S T Y d (d = src.amt - Y)
 			Op(ts.OP_1), Op(ts.OP_OVER), Op(ts.OP_LESSTHANOREQUAL), Op(ts.OP_VERIFY), // d >= 1
-			Num(3), Op(ts.OP_PICK), Num(8), Op(OP_LEFT), Op(ts.OP_SWAP),
-			Op(ts.OP_SUB),                                                            // S T X res
-			Op(ts.OP_0), Op(ts.OP_OVER), Op(ts.OP_LESSTHANOREQUAL), Op(ts.OP_VERIFY), // res >= 0
-			Op(ts.OP_DUP),
+			Num(2), Op(ts.OP_PICK), Num(8), Op(OP_LEFT), Op(ts.OP_ADD),
 		},
-		fullLE64(),
-		[]Token{Num(4), Op(ts.OP_PICK)},
+		fullLE64(), // S T Y le64(tgt.amt + d)
+		[]Token{Num(2), Op(ts.OP_PICK)},
 		fullLeafBody(),
-		[]Token{Op(OP_CAT), Num(2), Op(ts.OP_PICK), Num(4), Op(ts.OP_PICK)}, // S T X res newS X T
+		[]Token{Op(OP_CAT), Op(ts.OP_SWAP), Num(3), Op(ts.OP_PICK)}, // S T newT Y S
 		fullLeafBody(),
 		[]Token{
-			Op(OP_CAT),                                     // S T X res newS newT
-			Num(3), Op(ts.OP_ROLL), Op(ts.OP_DROP), Num(2), // S T newS newT
-			Op(ts.OP_ROLL), Op(ts.OP_DROP),
+			Op(OP_CAT), Op(ts.OP_SWAP), // S T newS newT
 			Data(fullNodePrefix), Num(4), Op(ts.OP_ROLL), Num(4), Op(ts.OP_ROLL),
 			Num(4), Op(ts.OP_ROLL), Num(4), Op(ts.OP_ROLL), // P S T newS newT
 		},

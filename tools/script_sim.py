@@ -732,11 +732,14 @@ class Interp:
                 a = pop(); self.charge(wordspan(len(a)) * 2)
                 pushv(self.n_enc(abs(self.n_dec(a))))
             elif name == "OP_NOT":
+                # A numeric opcode in both modes: under 0xC0 the operand is a
+                # CScriptNum, so more than four bytes fail and negative
+                # zero, where consensus admits it, is zero.
                 a = pop(); self.charge(wordspan(len(a)) * 2)
-                pushv(b"" if any(a) else b"\x01")
+                pushv(b"\x01" if self.n_dec(a) == 0 else b"")
             elif name == "OP_0NOTEQUAL":
                 a = pop(); self.charge(wordspan(len(a)) * 2)
-                pushv(b"\x01" if any(a) else b"")
+                pushv(b"" if self.n_dec(a) == 0 else b"\x01")
             elif name in ("OP_NUMEQUAL", "OP_NUMEQUALVERIFY", "OP_LESSTHAN",
                           "OP_LESSTHANOREQUAL", "OP_GREATERTHANOREQUAL"):
                 b, a = pop(), pop()

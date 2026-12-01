@@ -54,7 +54,7 @@ def exit_script(depth):
          "OP_TOALTSTACK", "OP_TOALTSTACK"]                         #            | spk0 m r
     # authorisation (as MID, but is_evict need not be kept)
     s += ["OP_IF",
-          3, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP",
+          3, "OP_PICK"] + M.nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP",
           10, "OP_PICK", "OP_CHECKSIGVERIFY"] + M.padz() + [6, "OP_PICK", "OP_EQUALVERIFY",
           "OP_ELSE", 11, "OP_PICK", "OP_CHECKSIGVERIFY", "OP_2DROP", "OP_DROP",
           "OP_ENDIF"]                                              # leaf(10)

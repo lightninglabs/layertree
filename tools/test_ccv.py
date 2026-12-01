@@ -35,11 +35,12 @@ import layertree_scripts as ls  # noqa: E402
 import layertree_ccv as C  # noqa: E402
 import layertree_mid as M  # noqa: E402
 import test_scripts as TS  # noqa: E402  (the rewrite cohort plan of 7.9's tests)
+# One pair of counters, TS.CHECKS and TS.FAILS, so a failure in code the
+# suites share fails whichever of them is running.
+from test_scripts import check, expect_fail  # noqa: E402
 from script_sim import (Interp, ScriptError, TxContext, assemble, pubkey_x,  # noqa: E402
                         schnorr_sign)
 
-FAILS = 0
-CHECKS = 0
 P2WPKH = b"\x00\x14" + bytes(20)
 # le32(0x81000001) is `01 00 00 81`, the minimal CScriptNum -16,777,217; with
 # its empty PADZ pad it is the claim lease only NONNEG keeps out of the carve
@@ -58,25 +59,6 @@ BIP441_OPS = {"OP_CAT", "OP_SUBSTR", "OP_LEFT", "OP_RIGHT", "OP_AND", "OP_DOWNSH
 OPTX_OPS = {"OP_TX"}
 CCV_OPS = {"OP_CHECKCONTRACTVERIFY"}
 ALLOWED = BIP342_OPS | BIP441_OPS | OPTX_OPS | CCV_OPS
-
-
-def check(cond, msg):
-    global FAILS, CHECKS
-    CHECKS += 1
-    if not cond:
-        FAILS += 1
-        print("FAIL:", msg)
-
-
-def expect_fail(fn, msg):
-    global FAILS, CHECKS
-    CHECKS += 1
-    try:
-        fn()
-    except ScriptError:
-        return
-    FAILS += 1
-    print(f"FAIL: expected failure: {msg}")
 
 
 def sk(label):
@@ -497,7 +479,7 @@ def test_all(depth, profile, verbose=True):
             check(False, f"EVICT_SUBTREE_1 positive: {str(e)[:70]}")
 
     if verbose:
-        print(f"  CCV {profile} D={D}: {CHECKS} checks so far")
+        print(f"  CCV {profile} D={D}: {TS.CHECKS} checks so far")
     return costs
 
 
@@ -2934,8 +2916,8 @@ class PendingWorldCCV:
                        int.from_bytes(lt.sha256(label.encode())[:4], "little"), seq)
 
 
-def _merge_case_ccv(pw, p_slot, l_slot, P, L, X, preimage=None, signer="operator-owner", flag=None,
-                    tree_id=TREE_ID, msg_target=None, msg_x=None, out0=None):
+def _merge_case_ccv(pw, p_slot, l_slot, P, L, Y, preimage=None, signer="operator-owner", flag=None,
+                    tree_id=TREE_ID, msg_y=None, vsig=None, out0=None):
     """A CLAIM^m (or CLAIM^hm with a preimage) redemption against the pair,
     in the world's numerics: (witness, ctx, new tree). Under 0xC2 the
     witness is FULL's minus r and m; under 0xC0 _merge_script_ccv0's."""
@@ -2944,32 +2926,31 @@ def _merge_case_ccv(pw, p_slot, l_slot, P, L, X, preimage=None, signer="operator
     root = w.tree.root()
     t1 = w.clone()
     try:
-        lt.apply_merge(t1, p_slot, l_slot, X)
+        lt.apply_merge(t1, p_slot, l_slot, Y)
     except AssertionError:
         # an invalid merge, for a negative: what the transaction would claim
-        d = X - L.amount
-        t1.leaves[l_slot] = L.with_amount_seq(max(X, 0), L.seq)
-        if P.amount - d > 0:
-            t1.leaves[p_slot] = P.with_amount_seq(P.amount - d, P.seq)
+        t1.leaves[l_slot] = L.with_amount_seq(max(L.amount + P.amount - Y, 0), L.seq)
+        if Y > 0:
+            t1.leaves[p_slot] = P.with_amount_seq(Y, P.seq)
         else:
             t1.leaves.pop(p_slot, None)
     r1 = t1.root()
     ctx = w.ctx([(r1[1] if out0 is None else out0, w.spk(r1))], (600, P2WPKH))
     ph = lt.sha256(preimage) if preimage is not None else None
-    msg = lt.voucher_m_msg(tree_id, P, msg_target or L, msg_x if msg_x is not None else X, ph)
-    vsig = schnorr_sign(msg, sk(signer))
+    msg = lt.voucher_m_msg(tree_id, P, msg_y if msg_y is not None else Y, ph)
+    vsig = vsig or schnorr_sign(msg, sk(signer))
     f = flag if flag is not None else (b"\x01" if p_slot % 2 == 0 else b"")
     lo = min(p_slot, l_slot)
     path = w.tree.path(lo, height=1)
     if pw.c0:
-        res = P.amount - (X - L.amount)
+        new_tgt = L.amount + P.amount - Y
         wit = (list(M.pad(r1[1])) + list(M.pad(root[1])) +
                M.w_levels(path, w.tree.subtree(1, lo >> 1), t1.subtree(1, lo >> 1), False, 1) +
-               [f] + list(M.pad(max(res, 0))) + [M.scriptnum(X)] + list(M.pad(X)) +
+               [f] + list(M.pad(max(new_tgt, 0))) + [M.scriptnum(Y)] + list(M.pad(Y)) +
                M.w_leaf(P) + M.w_leaf(L) + [vsig])
     else:
         left, right = (P, L) if p_slot % 2 == 0 else (L, P)
-        wit = w.path_witness(path, 1) + [left.serialize(), right.serialize(), f, lt.le64(X), vsig]
+        wit = w.path_witness(path, 1) + [left.serialize(), right.serialize(), f, lt.le64(Y), vsig]
     if preimage is not None:
         wit.append(preimage)
     return wit, ctx, t1
@@ -2977,25 +2958,25 @@ def _merge_case_ccv(pw, p_slot, l_slot, P, L, X, preimage=None, signer="operator
 
 def test_merge_ccv(depth, numeric="c2", verbose=True):
     """CLAIM^m and CLAIM^hm (7.5.4) under CCV, mirroring
-    test_scripts.test_merge: the target raised to an absolute X from either
-    side of the pair, a drained source, replay and ordering of targets, a
+    test_scripts.test_merge: the source lowered to an absolute Y from either
+    side of the pair, a drained source, replay and ordering of levels, a
     negative per rule (voucher, preimage, cross-form, ownership,
-    reclaimable or final target or source, X not above the target, an
-    over-draw, a sub-dust residual, the side flag, the encoding of X, a
-    message over another X, output 0 short), the exact-fit funding hole and
-    the DUST_MIN headroom that closes it, and the CCV binding of output 0."""
+    reclaimable or final target or source, Y at or above the source's
+    amount, a sub-dust Y, the side flag, the encoding of Y, a message over
+    another Y, output 0 short), test_scripts.merge_floor_cases, and the
+    CCV binding of output 0."""
     pw = PendingWorldCCV(depth, numeric)
     w = pw.w
     tag = f"{numeric} D={depth}"
     pre = lt.sha256(b"receive-preimage")
     P = pw.pending(20_000, 700_000)
     L = pw.landing(10_000)
-    wit, ctx, t1 = _merge_case_ccv(pw, 2, 3, P, L, 13_000, pre)
+    wit, ctx, t1 = _merge_case_ccv(pw, 2, 3, P, L, 17_000, pre)
     it = None
     try:
         it = w.run("CLAIM_HM", wit, ctx)
         check(t1.leaves[3].amount == 13_000 and t1.leaves[2].amount == 17_000 and t1.leaves[2].seq == P.seq,
-              f"{tag} CLAIM^hm: target raised to X, source lowered by the difference, source seq unchanged")
+              f"{tag} CLAIM^hm: source lowered to Y, target raised by the difference, source seq unchanged")
     except ScriptError as e:
         check(False, f"{tag} CLAIM^hm positive: {str(e)[:120]}")
     hm_size, hm_wit = len(w.compiled["CLAIM_HM"]), sum(len(x) for x in wit)
@@ -3009,86 +2990,77 @@ def test_merge_ccv(depth, numeric="c2", verbose=True):
 
     def case(*a, **k):
         return _merge_case_ccv(pw, *a, **k)[:2]
-    ok(lambda: w.run("CLAIM_HM", *case(5, 4, P, L, 13_000, pre)), f"{tag} CLAIM^hm with the source on the right")
-    ok(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 12_500)), f"{tag} CLAIM^m raises the target with no preimage")
-    wit_d, ctx_d, t_d = _merge_case_ccv(pw, 2, 3, P, L, 30_000)
+    ok(lambda: w.run("CLAIM_HM", *case(5, 4, P, L, 17_000, pre)), f"{tag} CLAIM^hm with the source on the right")
+    ok(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 17_500)), f"{tag} CLAIM^m raises the target with no preimage")
+    wit_d, ctx_d, t_d = _merge_case_ccv(pw, 2, 3, P, L, 0)
     ok(lambda: w.run("CLAIM_M", wit_d, ctx_d), f"{tag} CLAIM^m draining the source")
     check(2 not in t_d.leaves, f"{tag} CLAIM^m draining the source leaves E_0")
-    ok(lambda: w.run("CLAIM_M", *case(5, 4, P, L, 30_000)), f"{tag} CLAIM^m draining a right-hand source")
+    ok(lambda: w.run("CLAIM_M", *case(5, 4, P, L, 0)), f"{tag} CLAIM^m draining a right-hand source")
 
-    # replay and ordering: target levels are absolute
+    # replay and ordering: the source's level is absolute
     raised = L.with_amount_seq(13_000, L.seq)
     lowered = P.with_amount_seq(17_000, P.seq)
-    expect_fail(lambda: w.run("CLAIM_HM", *case(2, 3, lowered, raised, 13_000, pre)),
-                f"{tag} CLAIM^hm replayed after the target reached X")
-    expect_fail(lambda: w.run("CLAIM_HM", *case(2, 3, lowered, raised, 11_000, pre)),
-                f"{tag} CLAIM^hm older, smaller target after a larger one")
-    ok(lambda: w.run("CLAIM_HM", *case(2, 3, P.with_amount_seq(19_000, 0), L.with_amount_seq(11_000, 0), 13_000, pre)),
-       f"{tag} CLAIM^hm newer target after an older one moves only the difference")
+    expect_fail(lambda: w.run("CLAIM_HM", *case(2, 3, lowered, raised, 17_000, pre)),
+                f"{tag} CLAIM^hm replayed after the source reached Y")
+    expect_fail(lambda: w.run("CLAIM_HM", *case(2, 3, lowered, raised, 19_000, pre)),
+                f"{tag} CLAIM^hm older, higher level after a lower one")
+    ok(lambda: w.run("CLAIM_HM", *case(2, 3, P.with_amount_seq(19_000, 0), L.with_amount_seq(11_000, 0), 17_000, pre)),
+       f"{tag} CLAIM^hm newer level after an older one moves only the difference")
 
     # negatives, one per rule
     expect_fail(lambda: w.run("CLAIM_HM", wit[:-1] + [lt.sha256(b"x")], ctx), f"{tag} CLAIM^hm wrong preimage")
     expect_fail(lambda: w.run("CLAIM_HM", wit[:-1] + [pre[:31]], ctx), f"{tag} CLAIM^hm preimage not 32 bytes")
-    expect_fail(lambda: w.run("CLAIM_HM", *case(2, 3, P, L, 13_000, pre, signer="rcpt-exit")),
+    expect_fail(lambda: w.run("CLAIM_HM", *case(2, 3, P, L, 17_000, pre, signer="rcpt-exit")),
                 f"{tag} CLAIM^hm voucher not by the source owner")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 13_000, tree_id=w.m)),
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 17_000, tree_id=w.m)),
                 f"{tag} CLAIM^m voucher over m instead of tree_id")
-    plain, ctx_p = case(2, 3, P, L, 13_000)
+    plain, ctx_p = case(2, 3, P, L, 17_000)
     expect_fail(lambda: w.run("CLAIM_HM", plain + [pre], ctx_p), f"{tag} CLAIM^hm with a plain merge voucher")
     expect_fail(lambda: w.run("CLAIM_M", wit[:-1], ctx), f"{tag} CLAIM^m with a hash-locked merge voucher")
     stranger = pw.landing(10_000, owner=pubkey_x(sk("operator-owner")))
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, stranger, 13_000)),
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, stranger, 17_000)),
                 f"{tag} CLAIM^m into a sibling the source's exit key does not own")
     elsewhere = lt.Leaf(10_000, pubkey_x(sk("mallory-exit")), pw.rcpt, w.op_pk, 900_000, 77, 0)
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, elsewhere, 13_000)),
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, elsewhere, 17_000)),
                 f"{tag} CLAIM^m into a sibling owned by the source's exit key but exiting elsewhere")
     flagged = pw.landing(10_000, evictor=pw.rk)
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, flagged, 13_000)), f"{tag} CLAIM^m into a reclaimable target")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, flagged, 17_000)), f"{tag} CLAIM^m into a reclaimable target")
     final_t = pw.landing(10_000, seq=pw.seq_final)
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, final_t, 13_000)), f"{tag} CLAIM^m into a SEQ_FINAL target")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, final_t, 17_000)), f"{tag} CLAIM^m into a SEQ_FINAL target")
     final_s = pw.pending(20_000, 700_000, seq=pw.seq_final)
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, final_s, L, 13_000)), f"{tag} CLAIM^m from a SEQ_FINAL source")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 10_000)), f"{tag} CLAIM^m with X not above the target's amount")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 30_001)), f"{tag} CLAIM^m drawing more than the source holds")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 29_800)), f"{tag} CLAIM^m leaving a sub-dust residual")
-    ok(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 30_000 - lt.DUST_MIN)), f"{tag} CLAIM^m leaving exactly DUST_MIN")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 13_000, flag=b"")),
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, final_s, L, 17_000)), f"{tag} CLAIM^m from a SEQ_FINAL source")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 20_000)), f"{tag} CLAIM^m with Y equal to the source's amount")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 20_001)), f"{tag} CLAIM^m with Y above the source's amount")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 200)), f"{tag} CLAIM^m leaving a sub-dust residual")
+    ok(lambda: w.run("CLAIM_M", *case(2, 3, P, L, lt.DUST_MIN)), f"{tag} CLAIM^m leaving exactly DUST_MIN")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 17_000, flag=b"")),
                 f"{tag} CLAIM^m with the source flag pointing at the target")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 13_000, flag=b"\x02")),
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 17_000, flag=b"\x02")),
                 f"{tag} CLAIM^m with a source flag other than empty or 0x01")
-    wit_x, ctx_x = case(2, 3, P, L, 13_000)
+    wit_x, ctx_x = case(2, 3, P, L, 17_000)
     if pw.c0:
-        # X_num sits under zX wX, the src block, the tgt block and vsig
+        # Y_num sits under zY wY, the src block, the tgt block and vsig
         at = len(wit_x) - 1 - 2 * M.LEAF_WITNESS - 3
-        assert wit_x[at] == M.scriptnum(13_000)
-        expect_fail(lambda: w.run("CLAIM_M", wit_x[:at] + [M.scriptnum(13_000 + 65_536)] + wit_x[at + 1:], ctx_x),
-                    f"{tag} CLAIM^m with X's number and its pad giving another le64(X)")
-        expect_fail(lambda: w.run("CLAIM_M", wit_x[:at] + [M.scriptnum(13_000), b"", bytes(4)] + wit_x[at + 3:], ctx_x),
-                    f"{tag} CLAIM^m with a malformed pad on X")
+        assert wit_x[at] == M.scriptnum(17_000)
+        expect_fail(lambda: w.run("CLAIM_M", wit_x[:at] + [M.scriptnum(17_000 + 65_536)] + wit_x[at + 1:], ctx_x),
+                    f"{tag} CLAIM^m with Y's number and its pad giving another le64(Y)")
+        expect_fail(lambda: w.run("CLAIM_M", wit_x[:at] + [M.scriptnum(17_000), b"", bytes(4)] + wit_x[at + 3:], ctx_x),
+                    f"{tag} CLAIM^m with a malformed pad on Y")
     else:
         at = len(wit_x) - 2
-        expect_fail(lambda: w.run("CLAIM_M", wit_x[:at] + [lt.le64(13_000)[:7]] + wit_x[at + 1:], ctx_x),
-                    f"{tag} CLAIM^m with a 7-byte X")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 13_000, msg_x=14_000)),
-                f"{tag} CLAIM^m with X other than the signed target")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 13_000, msg_target=L.with_amount_seq(L.amount, L.seq + 1))),
-                f"{tag} CLAIM^m voucher naming another target body")
-    r_o = _merge_case_ccv(pw, 2, 3, P, L, 13_000)[2].root()
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 13_000, out0=r_o[1] - 1)), f"{tag} CLAIM^m with output 0 short")
-    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 13_000, out0=r_o[1] + 1)), f"{tag} CLAIM^m with output 0 above ns")
-    wit_t, ctx_t, t_t = _merge_case_ccv(pw, 2, 3, P, L, 13_000)
+        expect_fail(lambda: w.run("CLAIM_M", wit_x[:at] + [lt.le64(17_000)[:7]] + wit_x[at + 1:], ctx_x),
+                    f"{tag} CLAIM^m with a 7-byte Y")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 17_000, msg_y=16_000)),
+                f"{tag} CLAIM^m with Y other than the signed level")
+    r_o = _merge_case_ccv(pw, 2, 3, P, L, 17_000)[2].root()
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 17_000, out0=r_o[1] - 1)), f"{tag} CLAIM^m with output 0 short")
+    expect_fail(lambda: w.run("CLAIM_M", *case(2, 3, P, L, 17_000, out0=r_o[1] + 1)), f"{tag} CLAIM^m with output 0 above ns")
+    wit_t, ctx_t, t_t = _merge_case_ccv(pw, 2, 3, P, L, 17_000)
     ctx_t.outputs[0] = (ctx_t.outputs[0][0], lt.tree_spk_ccv(t_t.root()[0], lt.sha256(b"wrong-taptree")))
     expect_fail(lambda: w.run("CLAIM_M", wit_t, ctx_t), f"{tag} CLAIM^m with output 0 under a wrong taptree")
 
-    # the exact-fit funding hole and the DUST_MIN headroom
-    tight = pw.pending(3_000, 700_000)
-    ok(lambda: w.run("CLAIM_HM", *case(2, 3, tight, L, 13_000, pre)), f"{tag} CLAIM^hm draining an exactly funded pending leaf")
-    expect_fail(lambda: w.run("CLAIM_HM", *case(2, 3, tight.with_amount_seq(3_001, 0), L, 13_000, pre)),
-                f"{tag} CLAIM^hm blocked by a one-satoshi top-up of an exactly funded pending leaf")
-    roomy = pw.pending(3_000 + lt.DUST_MIN, 700_000)
-    for extra in (0, 1, 50_000):
-        ok(lambda: w.run("CLAIM_HM", *case(2, 3, roomy.with_amount_seq(roomy.amount + extra, 0), L, 13_000, pre)),
-           f"{tag} CLAIM^hm with DUST_MIN of headroom redeems after a top-up of {extra}")
+    TS.merge_floor_cases(f"{tag} CLAIM^m", pw, lambda p, l, y, **k: _merge_case_ccv(pw, 2, 3, p, l, y, **k),
+                         lambda wit_, ctx_: w.run("CLAIM_M", wit_, ctx_))
     if verbose:
         print(f"    CLAIM^m {tag}: script {len(w.compiled['CLAIM_M'])} B; CLAIM^hm script {hm_size} B, "
               f"witness {hm_wit} B ({len(wit)} elements), varops {it.cost if it else '-'}")
@@ -3630,74 +3602,73 @@ def test_covenant_hardening_ccv():
 
 
 def main():
-    global FAILS, CHECKS
     print("CCV tier (BIP-443 OP_CHECKCONTRACTVERIFY)")
-    before = CHECKS
+    before = TS.CHECKS
     test_a6_pins()
-    print(f"  [A-6] BIP-443 pins: {CHECKS - before} checks")
+    print(f"  [A-6] BIP-443 pins: {TS.CHECKS - before} checks")
     for depth, profile in ((4, "D"), (16, "D"), (8, "S"), (32, "S")):
-        before = CHECKS
+        before = TS.CHECKS
         test_all(depth, profile)
         test_two_trees(depth, profile)
-        print(f"  {profile}/{depth} (c2): {CHECKS - before} checks")
+        print(f"  {profile}/{depth} (c2): {TS.CHECKS - before} checks")
     for depth, profile in ((4, "D"), (16, "D"), (8, "S")):
-        before = CHECKS
+        before = TS.CHECKS
         test_update_x_ccv(depth, profile)
         test_split_ccv(depth, profile)
-        print(f"  {profile}/{depth} (c2) UPDATE^x, SPLIT: {CHECKS - before} checks")
+        print(f"  {profile}/{depth} (c2) UPDATE^x, SPLIT: {TS.CHECKS - before} checks")
     # EXIT_K^t (spec 7.2 rule 7) in both numerics.
     for numeric, cases in (("c2", ((4, "D"), (16, "D"), (8, "S"))),
                            ("c0", ((4, "D"), (16, "D"), (31, "S")))):
         for depth, profile in cases:
-            before = CHECKS
+            before = TS.CHECKS
             test_exit_tower_ccv(depth, profile, numeric)
-            print(f"  {profile}/{depth} ({numeric}) EXIT^t: {CHECKS - before} checks")
+            print(f"  {profile}/{depth} ({numeric}) EXIT^t: {TS.CHECKS - before} checks")
     # EVICT_SUBTREE_h with real cohorts in both numerics (spec 7.7).
     for numeric in ("c2", "c0"):
-        before = CHECKS
+        before = TS.CHECKS
         for depth, h in ((4, 1), (4, 2), (16, 2), (16, 4), (16, 6)):
             test_evict_subtree_ccv(depth, h, numeric)
-        print(f"  D (EVICT_SUBTREE, {numeric}): {CHECKS - before} checks")
+        print(f"  D (EVICT_SUBTREE, {numeric}): {TS.CHECKS - before} checks")
     # 0xC0 numerics: dense D=4/16; sparse D=31 (MID's D <= 31 limit, spec 4.5).
     for depth, profile in ((4, "D"), (16, "D"), (31, "S")):
-        before = CHECKS
+        before = TS.CHECKS
         try:
             test_c0(depth, profile)
         except Exception as e:
             check(False, f"c0 {profile}/{depth}: {str(e)[:80]}")
-        print(f"  {profile}/{depth} (c0): {CHECKS - before} checks")
+        print(f"  {profile}/{depth} (c0): {TS.CHECKS - before} checks")
     for depth, profile in ((4, "D"), (16, "D"), (31, "S")):
-        before = CHECKS
+        before = TS.CHECKS
         test_split_ccv0(depth, profile)
-        print(f"  {profile}/{depth} (c0) SPLIT: {CHECKS - before} checks")
+        print(f"  {profile}/{depth} (c0) SPLIT: {TS.CHECKS - before} checks")
     # The carve rule of 7.5 rule 5 against the cohort sweep, both numerics.
     for numeric in ("c2", "c0"):
-        before = CHECKS
+        before = TS.CHECKS
         test_carve_rules_ccv(16, numeric)
-        print(f"  D/16 ({numeric}) carve rules: {CHECKS - before} checks")
+        print(f"  D/16 ({numeric}) carve rules: {TS.CHECKS - before} checks")
     # CLAIM and CLAIM^h with the tree_id voucher message (spec 4.6, 9.6).
     for numeric, cases in (("c2", ((4, "D"), (16, "D"), (8, "S"), (32, "S"))),
                            ("c0", ((4, "D"), (16, "D"), (31, "S")))):
         for depth, profile in cases:
-            before = CHECKS
+            before = TS.CHECKS
             test_claim_ccv(depth, profile, numeric)
             test_claim_ccv(depth, profile, numeric, hashlock=True)
             test_claim_x_ccv(depth, profile, numeric)
             test_claim_x_ccv(depth, profile, numeric, hashlock=True)
-            print(f"  {profile}/{depth} ({numeric}) CLAIM, CLAIM^h, CLAIM^x, CLAIM^hx: {CHECKS - before} checks")
+            print(f"  {profile}/{depth} ({numeric}) CLAIM, CLAIM^h, CLAIM^x, CLAIM^hx: {TS.CHECKS - before} checks")
     # DETACH_h in both numerics (spec 7.10): the detach, the detached tree,
     # and the parent's options compiled at depth h (rule 3).
     for numeric in ("c2", "c0"):
-        before = CHECKS
+        before = TS.CHECKS
         for depth, h in ((8, 2), (16, 8)):
             test_detach_ccv(depth, h, numeric)
-        print(f"  D (DETACH, {numeric}): {CHECKS - before} checks")
+        print(f"  D (DETACH, {numeric}): {TS.CHECKS - before} checks")
     # REWRITE_h and REWRITE_h^x in both numerics (spec 7.9): the mixed cohort
     # at h = 2 and 4, the top-ups that vouchers and authorisations survive,
     # and the credit leaf; under 0xC0 the full 32-position cohort at h = 5
     # (the largest that fits the stack limit) and the h = 6 rejection.
     for numeric in ("c2", "c0"):
-        before = CHECKS
+        before = TS.CHECKS
         for depth, h, x in ((4, 2, False), (16, 2, False), (16, 4, False), (16, 4, True)):
             test_rewrite_ccv(depth, h, numeric, exit_consent=x)
         # The output-0 mode flag of the plain forms (spec 4.6): a net
@@ -3719,14 +3690,14 @@ def main():
             test_rewrite_amount_only_ccv(depth, h, numeric, x)
         test_voucher_topup_ccv(16, numeric)
         test_credit_topup_ccv(16, numeric)
-        print(f"  D (REWRITE, {numeric}): {CHECKS - before} checks")
+        print(f"  D (REWRITE, {numeric}): {TS.CHECKS - before} checks")
     # The pending-leaf receive (6.2, 7.5.4, 7.9 rule 8, 7.11) in both
     # numerics: CLAIM^m / CLAIM^hm, RECLAIM_1 (both profiles), the reclaim
     # form of the rewrite at h = 1, 2, and full cohorts of pairs at D = 16
     # (under 0xC0 h = 5 is the largest that fits the stack limit).
     print("  pending-leaf receive (sizes at D = 16):")
     for numeric in ("c2", "c0"):
-        before = CHECKS
+        before = TS.CHECKS
         for depth in (4, 16):
             test_merge_ccv(depth, numeric, verbose=depth == 16)
             test_reclaim_ccv(depth, numeric, verbose=depth == 16)
@@ -3736,13 +3707,13 @@ def main():
         for h in heights:
             for reclaim in (False, True):
                 test_pending_rewrite_cohort_ccv(16, h, numeric, reclaim)
-        print(f"  D ({numeric}) CLAIM^m, CLAIM^hm, RECLAIM_1, REWRITE_R_h, REWRITE_XR_h: {CHECKS - before} checks")
-    before = CHECKS
+        print(f"  D ({numeric}) CLAIM^m, CLAIM^hm, RECLAIM_1, REWRITE_R_h, REWRITE_XR_h: {TS.CHECKS - before} checks")
+    before = TS.CHECKS
     test_audit_negatives_ccv(8)
     test_covenant_hardening_ccv()
-    print(f"  D/8 audit negatives + hardening (c2, c0): {CHECKS - before} checks")
-    print(f"\n{CHECKS} checks, {FAILS} failures")
-    return 1 if FAILS else 0
+    print(f"  D/8 audit negatives + hardening (c2, c0): {TS.CHECKS - before} checks")
+    print(f"\n{TS.CHECKS} checks, {TS.FAILS} failures")
+    return 1 if TS.FAILS else 0
 
 
 if __name__ == "__main__":

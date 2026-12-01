@@ -35,7 +35,7 @@ State every number here explicitly; nothing below is looked up live.
   in section 11. `spec/scripts/weights.md` measures them on serialised
   transactions: 10.5 vB on a FULL dense `D = 16` `EXIT_1` (1,030 vB
   measured against 1,020 here), 10 vB in CCV (919 against 909), 42.5 vB in
-  MID (1,398 against 1,355) and 44.75 vB in MIN (1,524 against 1,479), the
+  MID (1,399 against 1,356) and 44.75 vB in MIN (1,525 against 1,480), the
   `0xC0` tiers (MID, MIN, CCV-c0) carrying over 160 witness items whose
   `CompactSize` length prefixes add ~40-45 vB. Every row below omits them
   the same way.
@@ -78,9 +78,9 @@ State every number here explicitly; nothing below is looked up live.
 | FULL sparse EXIT_1, D=32 (2^16 members) | 6176 | 7122 | 1781 | 1,781 | 3,562 | 8,905 | 17,810 | 44,525 | 89,050 | 178,100 | 445,250 |
 | FULL sparse EXIT_1, D=64 (six leaves) | 9954 | 10900 | 2725 | 2,725 | 5,450 | 13,625 | 27,250 | 68,125 | 136,250 | 272,500 | 681,250 |
 | CCV dense EXIT_1, D=16 | 2689 | 3635 | 909 | 909 | 1,818 | 4,545 | 9,090 | 22,725 | 45,450 | 90,900 | 227,250 |
-| CCV-c0 dense EXIT_1, D=16 | 4048 | 4994 | 1249 | 1,249 | 2,498 | 6,245 | 12,490 | 31,225 | 62,450 | 124,900 | 312,250 |
-| MID dense EXIT_1, D=16 | 4474 | 5420 | 1355 | 1,355 | 2,710 | 6,775 | 13,550 | 33,875 | 67,750 | 135,500 | 338,750 |
-| MIN dense EXIT_1, D=16 | 4968 | 5914 | 1479 | 1,479 | 2,958 | 7,395 | 14,790 | 36,975 | 73,950 | 147,900 | 369,750 |
+| CCV-c0 dense EXIT_1, D=16 | 4052 | 4998 | 1250 | 1,250 | 2,500 | 6,250 | 12,500 | 31,250 | 62,500 | 125,000 | 312,500 |
+| MID dense EXIT_1, D=16 | 4478 | 5424 | 1356 | 1,356 | 2,712 | 6,780 | 13,560 | 33,900 | 67,800 | 135,600 | 339,000 |
+| MIN dense EXIT_1, D=16 | 4972 | 5918 | 1480 | 1,480 | 2,960 | 7,400 | 14,800 | 37,000 | 74,000 | 148,000 | 370,000 |
 
 Illustrative USD, at 10 sat/vB and 100 sat/vB, $100,000/BTC:
 

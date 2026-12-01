@@ -61,16 +61,18 @@ func MidMergeScript(depth int, treeID [32]byte, hashlock bool,
 		s = append(s, Op(txscript.OP_SIZE), Num(32), Op(txscript.OP_EQUALVERIFY),
 			Op(txscript.OP_SHA256))
 	}
-	s = append(s, midRepeat([]Token{Num(23 + hl), Op(txscript.OP_PICK)}, 3)...)
+	// NONNEG on Y is for negative zero: 00 80 is the number 0 and also
+	// le64(32,768), and only relay policy rejects it.
+	s = append(s, Num(23+hl), Op(txscript.OP_PICK))
+	s = append(s, midNonneg()...)
+	s = append(s, midRepeat([]Token{Num(23 + hl), Op(txscript.OP_PICK)}, 2)...)
 	s = append(s, midLe64()...)
-	s = append(s, Op(txscript.OP_DUP), Op(txscript.OP_TOALTSTACK)) // .. vsig [ph] X8 | m r X8
+	s = append(s, Op(txscript.OP_DUP), Op(txscript.OP_TOALTSTACK)) // .. vsig [ph] Y8 | m r Y8
 	if hashlock {
 		s = append(s, Op(txscript.OP_SWAP), Op(txscript.OP_CAT))
 	}
 	s = append(s, midRepeat([]Token{Num(20), Op(txscript.OP_PICK)}, 6)...)
 	s = append(s, midRepeat([]Token{Op(txscript.OP_CAT)}, 5)...) // body(S)
-	s = append(s, midRepeat([]Token{Num(11), Op(txscript.OP_PICK)}, 6)...)
-	s = append(s, midRepeat([]Token{Op(txscript.OP_CAT)}, 6)...) // body(S)||body(T)
 	s = append(s, Op(txscript.OP_SWAP), Op(txscript.OP_CAT), Data(treeID[:]),
 		Op(txscript.OP_SWAP), Op(txscript.OP_CAT))
 	if hashlock {
@@ -79,7 +81,7 @@ func MidMergeScript(depth int, treeID [32]byte, hashlock bool,
 		s = append(s, midTagged(midVoucherMPrefix)...)
 	}
 	s = append(s, Num(19), Op(txscript.OP_PICK), Op(OP_CHECKSIGFROMSTACK),
-		Op(txscript.OP_VERIFY)) // f zr wr xn zx wx S(10) T(10)
+		Op(txscript.OP_VERIFY)) // f zt wt yn zy wy S(10) T(10)
 
 	// Rule 2: the target belongs and exits to the source's exit key, and
 	// neither leaf is final.
@@ -100,22 +102,23 @@ func MidMergeScript(depth int, treeID [32]byte, hashlock bool,
 	s = append(s, midLeafJoinNew()...)
 	s = append(s, midRepeat([]Token{Op(txscript.OP_FROMALTSTACK)}, 3)...)
 
-	// Rule 3: d = X - T.amount >= 1, residual 0 or >= DUST_MIN.
+	// Rule 3: d = S.amount - Y >= 1, Y 0 or >= DUST_MIN. The target's new
+	// amount is t = T.amount + d.
 	s = append(s,
-		Num(8), Op(txscript.OP_PICK), Op(txscript.OP_SWAP), Op(txscript.OP_SUB),
+		Num(3), Op(txscript.OP_ROLL), Num(8), Op(txscript.OP_PICK), Op(txscript.OP_SUB),
 		Op(txscript.OP_DUP), Op(txscript.OP_1), Op(txscript.OP_GREATERTHANOREQUAL),
 		Op(txscript.OP_VERIFY),
-		Num(3), Op(txscript.OP_ROLL), Op(txscript.OP_SWAP), Op(txscript.OP_SUB),
+		Op(txscript.OP_ADD),
 		Op(txscript.OP_DUP), Num(10), Op(txscript.OP_PICK), Num(10), Op(txscript.OP_PICK),
 	)
 	s = append(s, midLe64()...)
 	s = append(s, Data(midLeafPrefix), Op(txscript.OP_FROMALTSTACK))
-	s = append(s, midSc(0, 4, 1)...) // nT
-	s = append(s, Num(4), Op(txscript.OP_PICK), Op(txscript.OP_0NOTEQUAL),
+	s = append(s, midSc(2, 4, 1)...) // nT
+	s = append(s, Num(11), Op(txscript.OP_PICK), Op(txscript.OP_0NOTEQUAL),
 		Op(txscript.OP_IF),
-		Num(int64(dustFloor(dustMin))), Num(5), Op(txscript.OP_PICK),
+		Num(int64(dustFloor(dustMin))), Num(12), Op(txscript.OP_PICK),
 		Op(txscript.OP_LESSTHANOREQUAL), Op(txscript.OP_VERIFY))
-	s = append(s, midSc(3, 7, 2)...)
+	s = append(s, midSc(1, 7, 2)...)
 	s = append(s, Op(txscript.OP_ELSE), Data(midEvictE0Sc), Op(txscript.OP_ENDIF))
 	s = append(s, midSc(7, 6, 3)...)
 	s = append(s, midSc(10, 9, 4)...)
@@ -150,8 +153,8 @@ func MidMergeScript(depth int, treeID [32]byte, hashlock bool,
 func MidReclaimScript(depth int, reclaimKey [32]byte, sparse bool) []Token {
 	s := midPrologue()
 	s = append(s, Data(reclaimKey[:]), Op(txscript.OP_CHECKSIGVERIFY),
-		Num(2), Op(txscript.OP_PICK), Op(txscript.OP_CHECKLOCKTIMEVERIFY),
-		Op(txscript.OP_DROP))
+		Num(2), Op(txscript.OP_PICK))
+	s = append(s, midLockTime()...)
 	s = append(s, midPadz()...)
 	s = append(s, Num(6), Op(txscript.OP_PICK), Op(txscript.OP_EQUALVERIFY),
 		Num(6), Op(txscript.OP_PICK), Data(reclaimKey[:]), Op(txscript.OP_EQUALVERIFY))
@@ -176,8 +179,8 @@ func MidReclaimScript(depth int, reclaimKey [32]byte, sparse bool) []Token {
 func midRewriteR1() []Token {
 	s := []Token{Num(11), Op(txscript.OP_ROLL), Num(12), Op(txscript.OP_ROLL),
 		Num(13), Op(txscript.OP_ROLL),
-		Num(2), Op(txscript.OP_PICK), Op(txscript.OP_CHECKLOCKTIMEVERIFY),
-		Op(txscript.OP_DROP)}
+		Num(2), Op(txscript.OP_PICK)}
+	s = append(s, midLockTime()...)
 	s = append(s, midPadz()...)
 	return append(s, Num(8), Op(txscript.OP_PICK), Op(txscript.OP_EQUALVERIFY))
 }

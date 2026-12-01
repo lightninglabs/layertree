@@ -21,8 +21,9 @@ no arbitrary-precision arithmetic. Consequences, all handled here:
   NONNEG check (`OP_DUP OP_DUP OP_ABS OP_EQUALVERIFY`) rejects it wherever a
   witness-supplied number enters a sum (a sibling sum, a leaf amount, a
   joined sum), an arithmetic increment (the source leaf's seq in a carve),
-  or a comparison with a leaf field (the claim leaf's evict_after in the
-  carve rule). Everything else that is summed is derived from those.
+  a lock-time check (a negative zero would pass as lock time 0), the merge
+  level, or a comparison with a leaf field (the claim leaf's evict_after in
+  the carve rule). Everything else that is summed is derived from those.
 * Payouts are exact (8-byte comparison with OP_TX); no fee-from-payout.
 * Sparse positions: direction bits are witness items folded into an
   accumulator that must equal pos_lo, the first 4 bytes of H_pos, which the
@@ -223,7 +224,7 @@ def exit_auth(tower=False, tree_id=None):
     transaction signature by ok, or with tower=True (EXIT_K^t, spec 7.2
     rule 7) the off-chain authorisation of tower_auth."""
     s = ["OP_DUP", "OP_TOALTSTACK", "OP_IF",
-         3, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP",      # ea_num is a minimal number
+         3, "OP_PICK"] + nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP",   # ea_num, checked
          10, "OP_PICK", "OP_CHECKSIGVERIFY"] + padz() + [        # leaf(10) le32(ea_num)
          6, "OP_PICK", "OP_EQUALVERIFY",                        # le32(ea_num) == ea field
          "OP_ELSE"]
@@ -513,43 +514,45 @@ def _sc(a, r, l):
 
 def merge_script(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=lt.DUST_MIN):
     """CLAIM^m (7.5.4), or CLAIM^hm with hashlock=True, in the MID tier:
-    raise the source's sibling to an absolute amount X, taking the
-    difference from the source. Dense profile only.
+    lower the source to an absolute amount Y and give the difference to its
+    sibling. Dense profile only.
 
     witness (bottom..top):
-      zf wf zi wi [levels 1..D-1] f zr wr xn zx wx S(10) T(10) vsig [preimage] r m
+      zf wf zi wi [levels 1..D-1] f zt wt yn zy wy S(10) T(10) vsig [preimage] r m
 
     S and T are the source and target leaf blocks of an aligned pair, its
     node proven at height 1, and f (empty or 0x01) is src_is_left: the
     blocks arrive source first whatever their positions, and f orders them
-    in the pair's node. X arrives as the minimal number xn with its PADZ
-    pad (zx wx), and zr wr pad the source's residual. The voucher is a
+    in the pair's node. Y arrives as the minimal number yn with its PADZ
+    pad (zy wy), and zt wt pad the target's new amount. The voucher is a
     signature by S.owner_key over H_voucher_m(tree_id || body(S) ||
-    body(T) || le64(X) [|| SHA256(preimage)]), the FULL message byte for
+    le64(Y) [|| SHA256(preimage)]), the FULL message byte for
     byte, checked with OP_CHECKSIGFROMSTACK. The script requires
     T.owner_key == S.exit_key and T.exit_key == S.exit_key, neither seq
     at MID's SEQ_FINAL, T not
-    reclaimable (when the tree names a RECLAIM_KEY), d = X - T.amount >= 1
-    and a residual S.amount - d of zero (the source position becomes E_0)
-    or at least DUST_MIN. The source keeps its body, seq included, and the
-    target changes in its amount only. The pair's sum is unchanged, so it
-    is computed once, as residual + X.
+    reclaimable (when the tree names a RECLAIM_KEY), d = S.amount - Y >= 1
+    and Y zero (the source position becomes E_0) or at least DUST_MIN.
+    Both leaves keep their bodies. The pair's sum is unchanged, so it is
+    computed once, as the target's new amount + Y.
 
-    xn needs no NONNEG check: a negative xn makes d negative, which rule 3
-    rejects, and le64(xn) is what the voucher signs whatever its sign."""
+    yn takes NONNEG, for negative zero. The bytes 00 80 are the number 0
+    and also the le64 of 32,768, so without the check a voucher signed for
+    Y = 32,768 would empty the source. MINIMALDATA rejects those bytes, but
+    it is relay policy and a miner can ignore it. (A negative yn is
+    rejected by the DUST_MIN rule as well, since DUST_MIN is above 0.)"""
     assert len(tree_id) == 32 and depth >= 1
     hl = 1 if hashlock else 0
     s = prologue()                                                   # .. S(10) T(10) vsig [pre]  | m r
     if hashlock:
         s += ["OP_SIZE", 32, "OP_EQUALVERIFY", "OP_SHA256"]          # .. vsig ph
-    s += [23 + hl, "OP_PICK"] * 3 + le64() + ["OP_DUP", "OP_TOALTSTACK"]   # .. vsig [ph] X8   | m r X8
+    s += ([23 + hl, "OP_PICK"] + nonneg() + [23 + hl, "OP_PICK"] * 2 + le64() +
+          ["OP_DUP", "OP_TOALTSTACK"])                               # .. vsig [ph] Y8   | m r Y8
     if hashlock:
-        s += ["OP_SWAP", "OP_CAT"]                                   # .. vsig (X8||ph)
+        s += ["OP_SWAP", "OP_CAT"]                                   # .. vsig (Y8||ph)
     s += [20, "OP_PICK"] * 6 + ["OP_CAT"] * 5                        # .. vsig sfx body(S)
-    s += [11, "OP_PICK"] * 6 + ["OP_CAT"] * 6                        # .. vsig sfx (body(S)||body(T))
-    s += ["OP_SWAP", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]          # .. vsig (tree_id||bS||bT||X8[||ph])
+    s += ["OP_SWAP", "OP_CAT", tree_id, "OP_SWAP", "OP_CAT"]          # .. vsig (tree_id||bS||Y8[||ph])
     s += tagged(F.VOUCHER_HM_PREFIX if hashlock else F.VOUCHER_M_PREFIX)
-    s += [19, "OP_PICK", "OP_CHECKSIGFROMSTACK", "OP_VERIFY"]         # f zr wr xn zx wx S(10) T(10)
+    s += [19, "OP_PICK", "OP_CHECKSIGFROMSTACK", "OP_VERIFY"]         # f zt wt yn zy wy S(10) T(10)
     # rule 2: the target belongs and exits to the source's exit key, neither leaf is final
     s += [7, "OP_PICK", 19, "OP_PICK", "OP_EQUALVERIFY",             # T.ok == S.ek
           8, "OP_PICK", 19, "OP_PICK", "OP_EQUALVERIFY",             # T.ek == S.ek
@@ -557,24 +560,24 @@ def merge_script(depth, tree_id, hashlock=False, reclaim_key=None, dust_min=lt.D
           13, "OP_PICK", SEQ_FINAL_BYTES, "OP_EQUAL", "OP_NOT", "OP_VERIFY"]   # S.seq != SEQ_FINAL
     if reclaim_key is not None:
         s += [6, "OP_PICK", reclaim_key, "OP_EQUAL", "OP_NOT", "OP_VERIFY"]   # T not reclaimable
-    s += _leaf_join_new() + ["OP_TOALTSTACK"] * 3                    # f zr wr xn zx wx S(10)   | .. X8 T.amt T.rest T.amt8
+    s += _leaf_join_new() + ["OP_TOALTSTACK"] * 3                    # f zt wt yn zy wy S(10)   | .. Y8 T.amt T.rest T.amt8
     s += _leaf_join_new() + ["OP_FROMALTSTACK"] * 3                  # .. S.amt8 S.rest S.amt T.amt8 T.rest T.amt
-    # rule 3: d = X - T.amount >= 1, residual 0 or >= DUST_MIN
-    s += [8, "OP_PICK", "OP_SWAP", "OP_SUB",                          # .. S.amt T.amt8 T.rest d
+    # rule 3: d = S.amount - Y >= 1, Y 0 or >= DUST_MIN
+    s += [3, "OP_ROLL", 8, "OP_PICK", "OP_SUB",                       # .. T.amt8 T.rest T.amt d
           "OP_DUP", "OP_1", "OP_GREATERTHANOREQUAL", "OP_VERIFY",
-          3, "OP_ROLL", "OP_SWAP", "OP_SUB",                          # .. S.amt8 S.rest T.amt8 T.rest res
-          "OP_DUP", 10, "OP_PICK", 10, "OP_PICK"] + le64() + [        # .. res le64(res)
-          F.LEAF_PREFIX, "OP_FROMALTSTACK"]                           # .. res le64r L X8
-    # depths: X8 0, L 1, le64r 2, res 3, T.rest 4, T.amt8 5, S.rest 6, S.amt8 7,
-    # wx 8, zx 9, xn 10, wr 11, zr 12, f 13
-    s += _sc(0, 4, 1)                                                 # .. nT
-    s += [4, "OP_PICK", "OP_0NOTEQUAL", "OP_IF",
-          dust_min, 5, "OP_PICK", "OP_LESSTHANOREQUAL", "OP_VERIFY"] + _sc(3, 7, 2) + [
+          "OP_ADD",                                                   # .. S.amt8 S.rest T.amt8 T.rest t   (t = T.amt + d)
+          "OP_DUP", 10, "OP_PICK", 10, "OP_PICK"] + le64() + [        # .. t le64(t)
+          F.LEAF_PREFIX, "OP_FROMALTSTACK"]                           # .. t le64t L Y8
+    # depths: Y8 0, L 1, le64t 2, t 3, T.rest 4, T.amt8 5, S.rest 6, S.amt8 7,
+    # wy 8, zy 9, yn 10, wt 11, zt 12, f 13
+    s += _sc(2, 4, 1)                                                 # .. nT
+    s += [11, "OP_PICK", "OP_0NOTEQUAL", "OP_IF",
+          dust_min, 12, "OP_PICK", "OP_LESSTHANOREQUAL", "OP_VERIFY"] + _sc(1, 7, 2) + [
           "OP_ELSE", E0_SC, "OP_ENDIF"]                               # .. nT nS   (drained: E_0)
     s += _sc(7, 6, 3) + _sc(10, 9, 4)                                 # .. nT nS oT oS
     s += [17, "OP_PICK", "OP_IF", "OP_SWAP", "OP_ENDIF", "OP_CAT", "OP_TOALTSTACK",   # | .. pre_old
           15, "OP_PICK", "OP_IF", "OP_SWAP", "OP_ENDIF", "OP_CAT",                    # .. pre_new
-          4, "OP_PICK", 12, "OP_PICK", "OP_ADD",                      # .. pre_new sum   (res + X)
+          4, "OP_PICK", 12, "OP_PICK", "OP_ADD",                      # .. pre_new sum   (t + Y)
           "OP_TOALTSTACK", "OP_TOALTSTACK"] + ["OP_2DROP"] * 7 + [    # | m r pre_old sum pre_new
           F.NODE_PREFIX, "OP_FROMALTSTACK", "OP_OVER", "OP_SWAP", "OP_CAT", "OP_SHA256",   # T nh
           "OP_FROMALTSTACK", "OP_FROMALTSTACK",                       # T nh sum pre_old
@@ -600,7 +603,7 @@ def reclaim_script(depth, reclaim_key, sparse=False):
     evictor key."""
     assert len(reclaim_key) == 32
     s = prologue() + [reclaim_key, "OP_CHECKSIGVERIFY",               # leaf(10) ea_num ze we
-                      2, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + padz() + [
+                      2, "OP_PICK"] + nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + padz() + [
                       6, "OP_PICK", "OP_EQUALVERIFY",                  # leaf(10)   (le32(ea_num) == ea)
                       6, "OP_PICK", reclaim_key, "OP_EQUALVERIFY"]     # evictor_key == RECLAIM_KEY
     s += leaf_join() + tagged(F.LEAF_PREFIX) + ["OP_FROMALTSTACK"]   # oh os
@@ -643,7 +646,7 @@ def _evict_leaf_step(operator_key, pay=None):
     """[.. slot idx] | .. -> [.. idx'] | .. s sc   (idx' = idx + 1 if paid)"""
     return (["OP_SWAP", "OP_IF",                                     # leaf(10) ea_num ze we idx
              "OP_TOALTSTACK",                                        # leaf(10) ea_num ze we       | .. idx
-             2, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + padz() + [   # leaf(10) le32(ea_num)
+             2, "OP_PICK"] + nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + padz() + [   # leaf(10) le32(ea_num)
              6, "OP_PICK", "OP_EQUALVERIFY",                         # leaf(10)   (ea field matches)
              6, "OP_PICK", operator_key, "OP_EQUALVERIFY",           # evictor_key == OPERATOR_KEY
              "OP_FROMALTSTACK", "OP_DUP", "OP_1ADD", "OP_TOALTSTACK"]  # leaf(10) idx      | .. idx'
@@ -891,7 +894,7 @@ def _rewrite_r1():
     (C_old's deepest item) and against the lock time. No signature, and no
     payout when the position is emptied."""
     return ([11, "OP_ROLL", 12, "OP_ROLL", 13, "OP_ROLL"] +                   # .. C_old ea_num ze we
-            [2, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + padz() +     # .. C_old le32(ea_num)
+            [2, "OP_PICK"] + nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + padz() +   # .. C_old le32(ea_num)
             [8, "OP_PICK", "OP_EQUALVERIFY"])
 
 
@@ -1389,28 +1392,30 @@ def w_reclaim(leaf):
     return [scriptnum(leaf.evict_after), *pad(leaf.evict_after)]
 
 
-def w_merge(tree, depth, src_slot, tgt_slot, x, t1=None):
+def w_merge(tree, depth, src_slot, tgt_slot, y, t1=None):
     """Everything MID CLAIM^m / CLAIM^hm consumes below vsig [preimage] r m:
     final pads, input-amount pads, levels from height 1, the flag, the
-    residual's pad, X with its pad, and the source and target blocks. t1
+    new target amount's pad, Y with its pad, and the source and target
+    blocks. t1
     is the tree after the merge, lt.apply_merge's by default; a test of an
     invalid merge passes the tree its transaction claims."""
     assert src_slot ^ 1 == tgt_slot
     src, tgt = tree.leaves[src_slot], tree.leaves[tgt_slot]
     if t1 is None:
         t1 = lt.Tree(depth); t1.leaves = dict(tree.leaves)
-        lt.apply_merge(t1, src_slot, tgt_slot, x)
+        lt.apply_merge(t1, src_slot, tgt_slot, y)
     base = min(src_slot, tgt_slot)
     root, r1 = tree.root(), t1.root()
-    res = src.amount - (x - tgt.amount)
-    # a negative residual (an invalid merge, for a test) gets the pad of
-    # its own encoding, so the script reaches the rule that rejects it
+    new_tgt = tgt.amount + src.amount - y
+    # a negative amount (an invalid merge, for a test) gets the pad of its
+    # own encoding, so the script reaches the rule that rejects it
     from script_sim import scriptnum_encode
-    res_pad = pad(res) if res >= 0 else (bytes(4 - len(scriptnum_encode(res))), bytes(len(scriptnum_encode(res))))
+    n = len(scriptnum_encode(new_tgt))
+    tgt_pad = pad(new_tgt) if new_tgt >= 0 else (bytes(4 - n), bytes(n))
     items = list(pad(r1[1])) + list(pad(root[1]))
     items += w_levels(tree.path(base, height=1), tree.subtree(1, base >> 1), t1.subtree(1, base >> 1),
                       False, 1)
-    items += [b"\x01" if src_slot % 2 == 0 else b"", *res_pad, scriptnum(x), *pad(x)]
+    items += [b"\x01" if src_slot % 2 == 0 else b"", *tgt_pad, scriptnum(y), *pad(y)]
     return items + w_leaf(src) + w_leaf(tgt)
 
 

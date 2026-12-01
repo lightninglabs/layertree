@@ -101,8 +101,11 @@ TAG_EXIT = "LayerTree/exit"
 # The merge voucher of CLAIM^m and CLAIM^hm (design/pending-receive.md,
 # R2): tags of their own, so a merge voucher can never be redeemed as a
 # carve nor a carve voucher as a merge.
-TAG_VOUCHER_M = "LayerTree/voucher-merge"
-TAG_VOUCHER_HM = "LayerTree/voucher-merge-hashlock"
+# "voucher-merge" and "voucher-merge-hashlock" are retired and MUST NOT be
+# reused: their vouchers sign the target's level X, which the rule below
+# would read as a much lower level of the source.
+TAG_VOUCHER_M = "LayerTree/voucher-merge-floor"
+TAG_VOUCHER_HM = "LayerTree/voucher-merge-floor-hashlock"
 TAG_POS = "LayerTree/pos"
 TAG_TREE_ID = "LayerTree/tree-id"
 TAG_TAPTWEAK = "TapTweak"
@@ -458,35 +461,34 @@ def voucher_h_msg(tree_id, source_leaf, claim_leaf, payment_hash):
                        tree_id + source_leaf.body() + claim_leaf.serialize() + payment_hash)
 
 
-def voucher_m_msg(tree_id, source_leaf, target_leaf, target_amount, payment_hash=None):
+def voucher_m_msg(tree_id, source_leaf, floor, payment_hash=None):
     """Merge voucher message (CLAIM^m, CLAIM^hm; design/pending-receive.md
-    R2): H_voucher_m(tree_id || body(src) || body(target) || le64(X)
-    [|| payment_hash]). It names the target by its body and the amount X
-    the target is raised to, an absolute level: once the target holds X
-    the voucher moves nothing, so a replay or an older, smaller voucher is
-    harmless. The hash-locked form appends the payment hash under its own
-    tag."""
+    R2): H_voucher_m(tree_id || body(src) || le64(Y) [|| payment_hash]).
+    It names the amount Y the source is lowered to, an absolute level:
+    once the source holds Y or less the voucher moves nothing, so a replay
+    or an older voucher (a higher Y) is harmless. The target is whatever
+    leaf the script's sibling and key rules admit. The hash-locked form
+    appends the payment hash under its own tag."""
     assert len(tree_id) == 32
-    msg = tree_id + source_leaf.body() + target_leaf.body() + le64(target_amount)
+    msg = tree_id + source_leaf.body() + le64(floor)
     if payment_hash is None:
         return tagged_hash(TAG_VOUCHER_M, msg)
     assert len(payment_hash) == 32
     return tagged_hash(TAG_VOUCHER_HM, msg + payment_hash)
 
 
-def apply_merge(tree, source_slot, target_slot, target_amount):
-    """A merge (R2): raise the target to target_amount, taking the
-    difference from the source, whose seq does not advance; a source
-    drained to zero becomes E_0. The two positions are siblings."""
+def apply_merge(tree, source_slot, target_slot, floor):
+    """A merge (R2): lower the source to floor and give the difference to
+    the target. Neither seq advances, and a source lowered to zero becomes
+    E_0. The two positions are siblings."""
     assert source_slot ^ 1 == target_slot
     src, tgt = tree.leaves[source_slot], tree.leaves[target_slot]
-    d = target_amount - tgt.amount
-    assert 0 < d <= src.amount
-    tree.leaves[target_slot] = tgt.with_amount_seq(target_amount, tgt.seq)
-    if src.amount == d:
+    assert 0 <= floor < src.amount
+    tree.leaves[target_slot] = tgt.with_amount_seq(tgt.amount + src.amount - floor, tgt.seq)
+    if floor == 0:
         del tree.leaves[source_slot]
     else:
-        tree.leaves[source_slot] = src.with_amount_seq(src.amount - d, src.seq)
+        tree.leaves[source_slot] = src.with_amount_seq(floor, src.seq)
 
 
 def exit_auth_msg(tree_id, leaf):

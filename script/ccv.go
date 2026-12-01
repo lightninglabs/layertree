@@ -1019,7 +1019,7 @@ func ccv0FinalSel(depth int) []Token {
 // leaf(10) ea_num ze we sig.
 func CCV0ReclaimScript(depth int, rk [32]byte, sparse bool) []Token {
 	s := append(ccvPrologue(), tk(Num(int64(10)), ts.OP_PICK, ts.OP_DUP, rk[:], ts.OP_EQUALVERIFY, ts.OP_CHECKSIGVERIFY,
-		Num(int64(2)), ts.OP_PICK, ts.OP_CHECKLOCKTIMEVERIFY, ts.OP_DROP, midPadz(),
+		Num(int64(2)), ts.OP_PICK, midLockTime(), midPadz(),
 		Num(int64(6)), ts.OP_PICK, ts.OP_EQUALVERIFY,
 		midLeafJoin(), midTagged(midLeafPrefix), ts.OP_FROMALTSTACK)...)
 	if sparse {
@@ -1066,8 +1066,9 @@ func CCV0MergeScript(depth int, treeID [32]byte, hashlock bool, rk *[32]byte,
 		ts.OP_SWAP, Num(int64(7)), ts.OP_PICK, ts.OP_EQUALVERIFY,
 		ts.OP_SWAP, Num(int64(6)), ts.OP_PICK, ts.OP_EQUALVERIFY,
 		Num(int64(5)), ts.OP_ROLL, ts.OP_DROP,
-		midRoll(9, 3), Num(int64(2)), ts.OP_PICK, ts.OP_TOALTSTACK, midLe64(),
-		Num(int64(6)), ts.OP_PICK, Num(int64(3)), ts.OP_PICK, OP_CAT, ts.OP_OVER, OP_CAT,
+		midRoll(9, 3), Num(int64(2)), ts.OP_PICK, midNonneg(), // Y, not negative zero
+		ts.OP_TOALTSTACK, midLe64(),
+		Num(int64(6)), ts.OP_PICK, ts.OP_OVER, OP_CAT,
 		treeID[:], ts.OP_SWAP, OP_CAT,
 		ts.OP_FROMALTSTACK, ts.OP_SWAP)...)
 	prefix := ccvVoucherMPrefix
@@ -1078,12 +1079,13 @@ func CCV0MergeScript(depth int, treeID [32]byte, hashlock bool, rk *[32]byte,
 	s = append(s, tk(midTagged(prefix),
 		ts.OP_FROMALTSTACK, ts.OP_SWAP,
 		Num(int64(8)), ts.OP_PICK, OP_CHECKSIGFROMSTACK, ts.OP_VERIFY,
-		Num(int64(2)), ts.OP_PICK, ts.OP_SUB,
+		Num(int64(5)), ts.OP_PICK, Num(int64(3)), ts.OP_PICK, ts.OP_ADD, ts.OP_TOALTSTACK,
+		ts.OP_DUP, ts.OP_TOALTSTACK,
+		Num(int64(5)), ts.OP_PICK, ts.OP_SWAP, ts.OP_SUB, // d = src.amount - Y
 		ts.OP_1, ts.OP_OVER, ts.OP_LESSTHANOREQUAL, ts.OP_VERIFY,
-		Num(int64(5)), ts.OP_PICK, ts.OP_SWAP, ts.OP_SUB,
-		Num(int64(6)), ts.OP_ROLL, ts.OP_DROP,
-		Num(int64(2)), ts.OP_ROLL, Num(int64(5)), ts.OP_ROLL, ts.OP_ADD, ts.OP_TOALTSTACK,
-		ts.OP_DUP, ts.OP_TOALTSTACK, midRoll(7, 2), midLe64(),
+		Num(int64(2)), ts.OP_ROLL, ts.OP_ADD, // tgt.amount + d
+		Num(int64(4)), ts.OP_ROLL, ts.OP_DROP, Num(int64(4)), ts.OP_ROLL, ts.OP_DROP,
+		midRoll(7, 2), midLe64(), ts.OP_SWAP,
 		midLeafPrefix, ts.OP_SWAP, Num(int64(5)), ts.OP_PICK, ccv0ConvLeaf(3),
 		ts.OP_FROMALTSTACK, ts.OP_DUP, ts.OP_NOT,
 		ts.OP_IF, ts.OP_2DROP, midEvictE0Sc,
@@ -1111,7 +1113,7 @@ func ccv0AbsorbPop() []Token {
 
 // ccv0R1: R1 on the reclaim layout, ea_num ze we 13 deep (_r1_ccv0).
 func ccv0R1() []Token {
-	return tk(midRoll(13, 3), Num(int64(2)), ts.OP_PICK, ts.OP_CHECKLOCKTIMEVERIFY, ts.OP_DROP,
+	return tk(midRoll(13, 3), Num(int64(2)), ts.OP_PICK, midLockTime(),
 		midPadz(), ts.OP_OVER, ts.OP_EQUALVERIFY)
 }
 

@@ -777,9 +777,9 @@ def _full_body(toks, depth, profile="D"):
 def merge_script_ccv(depth, tid, hashlock=False, reclaim_key=None, dust_min=lt.DUST_MIN):
     """CLAIM^m (7.5.4), or CLAIM^hm with hashlock, under CCV (0xC2).
 
-    witness (bottom..top) = [dir sc]*(D-1) left right src_is_left X vsig
-    [preimage]: FULL's minus r and m. The body (voucher, sibling and
-    ownership rules, the absolute target and the residual floor) is
+    witness (bottom..top) = [dir sc]*(D-1) left right src_is_left Y vsig
+    [preimage]: FULL's minus r and m. The body (voucher,
+    sibling and ownership rules, the absolute source level and its floor) is
     F.merge_script's; the binding is CHECK_INPUT and the assign-mode output
     check, since a merge conserves the input's amount."""
     body = _full_body(F.merge_script(depth, tid, hashlock, reclaim_key, dust_min), depth)
@@ -851,7 +851,7 @@ def _reclaim_script_ccv0(depth, reclaim_key, sparse=False):
     s = prologue_ccv() + [
          10, "OP_PICK", "OP_DUP", reclaim_key, "OP_EQUALVERIFY",     # leaf(10) ea_num ze we sig evk
          "OP_CHECKSIGVERIFY",                                         # leaf(10) ea_num ze we
-         2, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + M.padz() + [   # leaf(10) le32(ea_num)
+         2, "OP_PICK"] + M.nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + M.padz() + [   # leaf(10) le32(ea_num)
          6, "OP_PICK", "OP_EQUALVERIFY"]                              # le32(ea_num) == ea field
     s += M.leaf_join() + M.tagged(F.LEAF_PREFIX) + ["OP_FROMALTSTACK"]   # oh os
     if sparse:
@@ -874,28 +874,28 @@ def _merge_script_ccv0(depth, tid, hashlock=False, reclaim_key=None, dust_min=lt
     """CLAIM^m (7.5.4), or CLAIM^hm with hashlock, under the CCV tier's 0xC0
     numerics.
 
-    witness (bottom..top) = zf wf zi wi [levels 1..D-1] src_is_left zR wR
-    X_num zX wX src(10) tgt(10) vsig [preimage]. The two leaves arrive as
+    witness (bottom..top) = zf wf zi wi [levels 1..D-1] src_is_left zT wT
+    Y_num zY wY src(10) tgt(10) vsig [preimage]. The two leaves arrive as
     MID blocks in role order, source below target, and src_is_left (empty
-    or 0x01) places them in the pair; X arrives as a minimal number with its
-    PADZ pad, and zR wR pad the source's residual. Both leaves are reduced
+    or 0x01) places them in the pair; Y arrives as a minimal number with its
+    PADZ pad, and zT wT pad the target's new amount. Both leaves are reduced
     by M._leaf_join_old, which keeps the body (rest, the leaf without its
     amount), the exit and owner keys, the SEQ_FINAL flag and the amount as
     a number, so the rules of 7.5.4 need no OP_SUBSTR:
 
-    1. the voucher over tree_id || body(src) || body(tgt) || le64(X)
+    1. the voucher over tree_id || body(src) || le64(Y)
        [|| SHA256(preimage)] verifies under src.owner_key;
     2. tgt.owner_key == src.exit_key == tgt.exit_key, neither seq is SEQ_FINAL, and with
        RECLAIM_KEY the target's evictor is not it;
-    3. d = X - tgt.amount >= 1 and the residual src.amount - d is 0 (the
-       source becomes E_0) or at least DUST_MIN;
-    4. the new leaves are le64(X) || body(tgt) and le64(residual) ||
-       body(src): the source's seq does not advance;
+    3. d = src.amount - Y >= 1 and Y is 0 (the source becomes E_0) or at
+       least DUST_MIN;
+    4. the new leaves are le64(tgt.amount + d) || body(tgt) and le64(Y) ||
+       body(src): neither seq advances;
     5. both pair nodes carry src.amount + tgt.amount, so the fold conserves
        S and output 0 is checked in the assign mode.
 
-    X needs no NONNEG: d >= 1 over a non-negative target amount makes it
-    positive, and MINIMALDATA makes its encoding the one PADZ pads."""
+    Y takes NONNEG for the reason M.merge_script gives: negative zero is
+    the number 0 and also the le64 of an amount such as 32,768."""
     assert len(tid) == 32 and depth >= 1
     E0_SC = M.E0_SC
     s = prologue_ccv()
@@ -912,29 +912,31 @@ def _merge_script_ccv0(depth, tid, hashlock=False, reclaim_key=None, dust_min=lt
     s += ["OP_FROMALTSTACK"] * 5                                       # .. amt8S restS ekS okS amtS amt8T restT ekT okT amtT
     s += ["OP_SWAP", 7, "OP_PICK", "OP_EQUALVERIFY",                   # tgt.owner_key == src.exit_key
           "OP_SWAP", 6, "OP_PICK", "OP_EQUALVERIFY",                   # tgt.exit_key == src.exit_key
-          5, "OP_ROLL", "OP_DROP"]                                     # f zR wR Xn zX wX amt8S restS okS amtS amt8T restT amtT
-    s += M.roll(9, 3) + [2, "OP_PICK", "OP_TOALTSTACK"] + M.le64()    # f zR wR amt8S restS okS amtS amt8T restT amtT X8   | .. Xn
-    # the voucher message: tree_id || body(src) || body(tgt) || le64(X) [|| ph]
-    s += [6, "OP_PICK", 3, "OP_PICK", "OP_CAT", "OP_OVER", "OP_CAT",  # .. X8 (bS||bT||X8)
+          5, "OP_ROLL", "OP_DROP"]                                     # f zT wT Yn zY wY amt8S restS okS amtS amt8T restT amtT
+    s += (M.roll(9, 3) + [2, "OP_PICK"] + M.nonneg() +                 # Y >= 0
+          ["OP_TOALTSTACK"] + M.le64())                                # f zT wT amt8S restS okS amtS amt8T restT amtT Y8   | .. Yn
+    # the voucher message: tree_id || body(src) || le64(Y) [|| ph]
+    s += [6, "OP_PICK", "OP_OVER", "OP_CAT",                           # .. Y8 (bS||Y8)
           tid, "OP_SWAP", "OP_CAT",
-          "OP_FROMALTSTACK", "OP_SWAP"]                                # .. X8 Xn m        | vsig [ph]
+          "OP_FROMALTSTACK", "OP_SWAP"]                                # .. Y8 Yn m        | vsig [ph]
     if hashlock:
         s += ["OP_FROMALTSTACK", "OP_CAT"]
     s += M.tagged(F.VOUCHER_HM_PREFIX if hashlock else F.VOUCHER_M_PREFIX) + [
-          "OP_FROMALTSTACK", "OP_SWAP",                                # .. X8 Xn vsig msg
-          8, "OP_PICK", "OP_CHECKSIGFROMSTACK", "OP_VERIFY"]           # f zR wR amt8S restS okS amtS amt8T restT amtT X8 Xn
-    s += [2, "OP_PICK", "OP_SUB",                                      # .. X8 d         (d = X - tgt.amount)
+          "OP_FROMALTSTACK", "OP_SWAP",                                # .. Y8 Yn vsig msg
+          8, "OP_PICK", "OP_CHECKSIGFROMSTACK", "OP_VERIFY"]           # f zT wT amt8S restS okS amtS amt8T restT amtT Y8 Yn
+    s += [5, "OP_PICK", 3, "OP_PICK", "OP_ADD", "OP_TOALTSTACK",       # | pos           (src.amount + tgt.amount)
+          "OP_DUP", "OP_TOALTSTACK",                                   # | pos Yn
+          5, "OP_PICK", "OP_SWAP", "OP_SUB",                           # .. amtT Y8 d    (d = src.amount - Y)
           "OP_1", "OP_OVER", "OP_LESSTHANOREQUAL", "OP_VERIFY",        # d >= 1
-          5, "OP_PICK", "OP_SWAP", "OP_SUB",                           # .. X8 res       (res = src.amount - d)
-          6, "OP_ROLL", "OP_DROP",                                     # f zR wR amt8S restS amtS amt8T restT amtT X8 res
-          2, "OP_ROLL", 5, "OP_ROLL", "OP_ADD", "OP_TOALTSTACK",       # f zR wR amt8S restS amt8T restT X8 res   | pos
-          "OP_DUP", "OP_TOALTSTACK"] + M.roll(7, 2) + M.le64() + [     # f amt8S restS amt8T restT X8 R8          | pos res
-          F.LEAF_PREFIX, "OP_SWAP", 5, "OP_PICK"] + _conv_leaf(3) + [  # f amt8S restS amt8T restT X8 L scS'
+          2, "OP_ROLL", "OP_ADD",                                      # f zT wT amt8S restS okS amtS amt8T restT Y8 t
+          4, "OP_ROLL", "OP_DROP", 4, "OP_ROLL", "OP_DROP"] + (        # f zT wT amt8S restS amt8T restT Y8 t
+          M.roll(7, 2) + M.le64()) + ["OP_SWAP",                       # f amt8S restS amt8T restT T8 Y8          | pos Yn
+          F.LEAF_PREFIX, "OP_SWAP", 5, "OP_PICK"] + _conv_leaf(3) + [  # f amt8S restS amt8T restT T8 L scS'
           # 7.5.4 rule 3: a drained source becomes E_0, any other residual is at least DUST_MIN
           "OP_FROMALTSTACK", "OP_DUP", "OP_NOT",
           "OP_IF", "OP_2DROP", E0_SC,
           "OP_ELSE", dust_min, "OP_GREATERTHANOREQUAL", "OP_VERIFY", "OP_ENDIF",
-          "OP_TOALTSTACK",                                             # f amt8S restS amt8T restT X8 L   | pos scS'
+          "OP_TOALTSTACK",                                             # f amt8S restS amt8T restT T8 L   | pos scS'
           "OP_SWAP", 2, "OP_PICK"] + _conv_leaf(3) + [                 # f amt8S restS amt8T restT L scT'
           "OP_TOALTSTACK", "OP_ROT", "OP_ROT"] + _conv_leaf(3) + [     # f amt8S restS L scT     | pos scS' scT'
           "OP_2SWAP"] + _conv_leaf(4) + [                              # f L scT scS
@@ -976,7 +978,7 @@ def _r1_ccv0():
     witness supplies ea_num ze we (bottom..top, so ea_num is 13 deep), and
     the lock time must reach ea_num,
     which must be the old leaf's evict_after."""
-    return (M.roll(13, 3) + [2, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] +
+    return (M.roll(13, 3) + [2, "OP_PICK"] + M.nonneg() + ["OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] +
             M.padz() + ["OP_OVER", "OP_EQUALVERIFY"])
 
 
