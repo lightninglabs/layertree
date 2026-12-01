@@ -58,7 +58,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import layertree_ref as lt  # noqa: E402
 import layertree_scripts as F  # noqa: E402
-from script_sim import SEL_IN_AMOUNT, SEL_OUT_SINGLE  # noqa: E402
+from script_sim import SEL_CURR_INPUT, SEL_IN_AMOUNT, SEL_OUT_SINGLE  # noqa: E402
 
 MINUS1 = b"\x81"
 CCV = "OP_CHECKCONTRACTVERIFY"
@@ -112,10 +112,10 @@ def ccv_payout_fixed(out_index):
 
 
 def prologue_ccv():
-    """The CCV tier has no prologue: the input check happens once the old
-    root is known (after the fold), and CCV's -1 index binds the current
-    input without OP_TX. Named so script listings can name the region."""
-    return []
+    """7.1 rule 1: the tree input MUST be input 0. As FULL and MID's
+    prologues without the (r, m) scriptPubKey check, which CCV_CHECK_INPUT
+    replaces after the fold."""
+    return [SEL_CURR_INPUT, "OP_TX", "OP_0", "OP_NUMEQUALVERIFY"]
 
 
 def check_old_ccv(profile):
@@ -386,6 +386,7 @@ def evict_subtree_script_ccv(depth, height, operator_key):
     FULL tier; each payout is a DEDUCT call on the leaf's exit key, with a
     dynamic index straight off the altstack, followed by the OP_TX exact
     amount read using the parked copy of the index."""
+    assert 1 <= height <= depth
     s = prologue_ccv() + [operator_key, "OP_CHECKSIGVERIFY"]
     s += ["OP_1", "OP_TOALTSTACK", F.NODE_PREFIX]       # T | 1
     d = [0]
@@ -492,7 +493,7 @@ def _exit_script_ccv0(depth, k=1, sparse=False, tower=False, tree_id=None):
     tower=True is EXIT_K^t (spec 7.2 rule 7) over tree_id.
     """
     assert not tower or tree_id is not None
-    s = _exit_block_ccv0(sparse, depth, 1, tower, tree_id) + _check_old_ccv0(sparse)
+    s = prologue_ccv() + _exit_block_ccv0(sparse, depth, 1, tower, tree_id) + _check_old_ccv0(sparse)
     for i in range(2, k + 1):
         s += ["OP_SWAP", "OP_TOALTSTACK", "OP_TOALTSTACK", "OP_DROP"]
         s += _exit_block_ccv0(sparse, depth, i, tower, tree_id) + M.check_prev(sparse)
@@ -500,7 +501,7 @@ def _exit_script_ccv0(depth, k=1, sparse=False, tower=False, tree_id=None):
 
 
 def _join_script_ccv0(depth, height, operator_key, sparse=False, k=1):
-    s = [operator_key, "OP_CHECKSIGVERIFY"]
+    s = prologue_ccv() + [operator_key, "OP_CHECKSIGVERIFY"]
     s += M.join_block(sparse, depth, height) + _check_old_ccv0(sparse)
     for _ in range(2, k + 1):
         s += ["OP_SWAP", "OP_TOALTSTACK", "OP_TOALTSTACK", "OP_DROP"]
@@ -512,7 +513,7 @@ def _update_script_ccv0(depth, operator_key, sparse=False, exit_consent=False):
     """UPDATE / UPDATE^x under c0: MID's update with the same two checks
     replaced. MID's witness order minus r and m, plus the output-0 mode
     flag of _final_ccv0_sel at the very bottom (spec 4.6)."""
-    s = []
+    s = prologue_ccv()
     if exit_consent:
         s += [21, "OP_PICK", "OP_CHECKSIGVERIFY"]
     s += [operator_key, "OP_CHECKSIGVERIFY", 18, "OP_PICK", "OP_CHECKSIGVERIFY"]
@@ -549,7 +550,8 @@ def _evict_subtree_script_ccv0(depth, height, operator_key):
     mirrored post-order hash pass) with the payout check replaced by a CCV
     DEDUCT call and the two bindings by CHECK_INPUT and the assign-mode
     output check. Witness: MID's minus r and m."""
-    s = [operator_key, "OP_CHECKSIGVERIFY"]
+    assert 1 <= height <= depth
+    s = prologue_ccv() + [operator_key, "OP_CHECKSIGVERIFY"]
     s += M.evict_body(height, operator_key, _pay_evict_ccv0())      # T oh os E_h 0
     s += M.levels(False, depth, height)
     return s + _check_old_ccv0(False) + _final_ccv0(depth)
@@ -561,7 +563,7 @@ def _split_script_ccv0(depth, sparse=False, dust_min=lt.DUST_MIN):
     so src.ok is M.CARVE_OWNER_DEPTH deep under the signature. MID's
     carve_source runs with alt_r=False, CHECK_INPUT replaces the
     parked-root comparison of step 1, and _final_ccv0 replaces FINAL."""
-    s = [M.CARVE_OWNER_DEPTH, "OP_PICK", "OP_CHECKSIGVERIFY"]         # src(10) claim(10) extras(13)
+    s = prologue_ccv() + [M.CARVE_OWNER_DEPTH, "OP_PICK", "OP_CHECKSIGVERIFY"]         # src(10) claim(10) extras(13)
     return s + _carve_body_ccv0(depth, sparse, dust_min)
 
 
@@ -575,7 +577,7 @@ def _claim_script_ccv0(depth, tid, sparse=False, hashlock=False, dust_min=lt.DUS
     in MID: the source block's exit-key element sits M.CARVE_EXIT_DEPTH
     deep under exit_sig (one deeper with the preimage), one OP_PICK and
     one OP_CHECKSIGVERIFY, four bytes."""
-    s = []
+    s = prologue_ccv()
     if exit_consent:
         s += [M.CARVE_EXIT_DEPTH + (1 if hashlock else 0), "OP_PICK",
               "OP_CHECKSIGVERIFY"]                                     # ... extras(7) vsig [pre]
@@ -609,7 +611,7 @@ def detach_script_ccv(depth, height, operator_key, m_h):
     witness (bottom..top) = [dir sc]*(D-h) R_h sum_h8 sig. No r, no m. m_h
     is the parent's option set compiled at depth h (7.10 rule 3), from
     detached_taptree_root_ccv or CCVTreeOptions.taptree_root."""
-    assert len(m_h) == 32
+    assert len(m_h) == 32 and 1 <= height < depth
     e_h = lt.empty_node(height)[0]
     s = prologue_ccv() + [operator_key, "OP_CHECKSIGVERIFY"]        # R_h sum8
     s += ["OP_SIZE", 8, "OP_EQUALVERIFY",
@@ -632,9 +634,9 @@ def _detach_script_ccv0(depth, height, operator_key, m_h):
     pad, as every number does in this encoding; NONNEG keeps it
     non-negative before it enters the fold, and le64 of it is compared
     with output 1's amount as bytes."""
-    assert len(m_h) == 32
+    assert len(m_h) == 32 and 1 <= height < depth
     e_h = lt.empty_node(height)[0]
-    s = [operator_key, "OP_CHECKSIGVERIFY"]                          # R_h sum zs ws
+    s = prologue_ccv() + [operator_key, "OP_CHECKSIGVERIFY"]        # R_h sum zs ws
     s += [2, "OP_PICK"] + M.nonneg() + ["OP_TOALTSTACK"]              # R_h sum zs ws     | sum
     s += M.le64()                                                     # R_h le64(sum)
     s += ["OP_OVER", "OP_SIZE", 32, "OP_EQUALVERIFY", "OP_DROP",      # R_h le64
@@ -729,7 +731,7 @@ def _rewrite_script_ccv0(depth, height, operator_key, exit_consent=False):
     and the prologue's three pushes to spare.
     """
     assert 1 <= height <= depth
-    s = [operator_key, "OP_CHECKSIGVERIFY"]                               # .. blocks
+    s = prologue_ccv() + [operator_key, "OP_CHECKSIGVERIFY"]             # .. blocks
     s += M.rewrite_body(height, exit_consent, _rewrite_pay_ccv0())        # T oh os nh ns
     s += M.levels(False, depth, height)
     return s + _check_old_ccv0(False) + _final_ccv0_sel(depth)
@@ -781,7 +783,7 @@ def merge_script_ccv(depth, tid, hashlock=False, reclaim_key=None, dust_min=lt.D
     F.merge_script's; the binding is CHECK_INPUT and the assign-mode output
     check, since a merge conserves the input's amount."""
     body = _full_body(F.merge_script(depth, tid, hashlock, reclaim_key, dust_min), depth)
-    return body + check_old_ccv("D") + final_ccv(depth)
+    return prologue_ccv() + body + check_old_ccv("D") + final_ccv(depth)
 
 
 def reclaim_script_ccv(depth, reclaim_key, profile="D"):
@@ -791,7 +793,7 @@ def reclaim_script_ccv(depth, reclaim_key, profile="D"):
     leaf's place) with CHECK_INPUT and output 0 in the DEDUCT mode, which
     leaves the leaf's value unassigned and free for the transaction."""
     body = _full_body(F.reclaim_script(depth, reclaim_key, profile), depth, profile)
-    return body + check_old_ccv(profile) + final_ccv(depth, mode=2)
+    return prologue_ccv() + body + check_old_ccv(profile) + final_ccv(depth, mode=2)
 
 
 def _final_ccv_sel(depth):
@@ -846,7 +848,8 @@ def _reclaim_script_ccv0(depth, reclaim_key, sparse=False):
     of the transaction signature, so the constant is pushed once. Output 0
     is checked in the DEDUCT mode, as under 0xC2 (reclaim_script_ccv)."""
     assert len(reclaim_key) == 32
-    s = [10, "OP_PICK", "OP_DUP", reclaim_key, "OP_EQUALVERIFY",     # leaf(10) ea_num ze we sig evk
+    s = prologue_ccv() + [
+         10, "OP_PICK", "OP_DUP", reclaim_key, "OP_EQUALVERIFY",     # leaf(10) ea_num ze we sig evk
          "OP_CHECKSIGVERIFY",                                         # leaf(10) ea_num ze we
          2, "OP_PICK", "OP_CHECKLOCKTIMEVERIFY", "OP_DROP"] + M.padz() + [   # leaf(10) le32(ea_num)
          6, "OP_PICK", "OP_EQUALVERIFY"]                              # le32(ea_num) == ea field
@@ -895,11 +898,12 @@ def _merge_script_ccv0(depth, tid, hashlock=False, reclaim_key=None, dust_min=lt
     positive, and MINIMALDATA makes its encoding the one PADZ pads."""
     assert len(tid) == 32 and depth >= 1
     E0_SC = M.E0_SC
+    s = prologue_ccv()
     if hashlock:
-        s = ["OP_SIZE", 32, "OP_EQUALVERIFY", "OP_SHA256",
-             "OP_SWAP", "OP_TOALTSTACK", "OP_TOALTSTACK"]              # .. src(10) tgt(10)  | vsig ph
+        s += ["OP_SIZE", 32, "OP_EQUALVERIFY", "OP_SHA256",
+              "OP_SWAP", "OP_TOALTSTACK", "OP_TOALTSTACK"]             # .. src(10) tgt(10)  | vsig ph
     else:
-        s = ["OP_TOALTSTACK"]                                          # .. src(10) tgt(10)  | vsig
+        s += ["OP_TOALTSTACK"]                                         # .. src(10) tgt(10)  | vsig
     if reclaim_key is not None:
         s += [6, "OP_PICK", reclaim_key, "OP_EQUAL", "OP_NOT", "OP_VERIFY"]   # tgt not reclaimable
     s += M._leaf_join_old() + ["OP_SWAP", "OP_NOT", "OP_VERIFY"]      # amt8T restT ekT okT amtT  (tgt.seq != SEQ_FINAL)
@@ -1096,7 +1100,7 @@ def _rewrite_script_r_ccv0(depth, height, operator_key, reclaim_key, exit_consen
     slots (ea_num ze we, bottom..top). The pre-pass runs _rewrite_step_r_ccv0 over the pairs and the
     hash pass is MID's."""
     assert 1 <= height <= depth and len(reclaim_key) == 32
-    s = [operator_key, "OP_CHECKSIGVERIFY", "OP_1", F.LEAF_PREFIX, M.E0_SC]   # .. blocks idx L Z
+    s = prologue_ccv() + [operator_key, "OP_CHECKSIGVERIFY", "OP_1", F.LEAF_PREFIX, M.E0_SC]   # .. blocks idx L Z
     for i in range(1 << height):
         s += _rewrite_step_r_ccv0(exit_consent, reclaim_key, "L" if i % 2 == 0 else "R")
     s += ["OP_2DROP", "OP_DROP", F.NODE_PREFIX]                        # T
@@ -1186,18 +1190,19 @@ class CCVTreeOptions:
                     out[name] = (_merge_script_ccv0(depth, self.tree_id, hl, rk, self.dust_min) if c0
                                  else merge_script_ccv(depth, self.tree_id, hl, rk, self.dust_min))
             r = "R" if rk is not None else ""
+            x = self.rewrite_x
             for h in self.rewrite_heights:
-                if h <= depth:
-                    for x in ((False, True) if self.rewrite_x else (False,)):
-                        name = f"REWRITE_{'X' if x else ''}{r}_{h}" if r else f"REWRITE_{'X_' if x else ''}{h}"
-                        if rk is None:
-                            out[name] = (_rewrite_script_ccv0(depth, h, op, exit_consent=x) if c0
-                                         else rewrite_script_ccv(depth, h, op, exit_consent=x))
-                        else:
-                            out[name] = (_rewrite_script_r_ccv0(depth, h, op, rk, exit_consent=x) if c0
-                                         else rewrite_script_ccv(depth, h, op, exit_consent=x, reclaim_key=rk))
+                if 1 <= h <= depth:
+                    tag = f"{'X' if x else ''}{r}"
+                    name = f"REWRITE_{tag}_{h}" if tag else f"REWRITE_{h}"
+                    if rk is None:
+                        out[name] = (_rewrite_script_ccv0(depth, h, op, exit_consent=x) if c0
+                                     else rewrite_script_ccv(depth, h, op, exit_consent=x))
+                    else:
+                        out[name] = (_rewrite_script_r_ccv0(depth, h, op, rk, exit_consent=x) if c0
+                                     else rewrite_script_ccv(depth, h, op, exit_consent=x, reclaim_key=rk))
             for h in self.detach_heights:
-                if h < depth:
+                if 1 <= h < depth:
                     m_h = self.taptree_root(h)
                     out[f"DETACH_{h}"] = (_detach_script_ccv0(depth, h, op, m_h) if c0
                                           else detach_script_ccv(depth, h, op, m_h))
@@ -1217,6 +1222,7 @@ def detached_taptree_root_ccv(height, operator_key, numeric="c2", options=None):
     compiled for depth h in the parent's numerics. With no options this is
     all_scripts_ccv's set (EXIT_1, JOIN_0, JOINK_2, UPDATE, EVICT_SUBTREE_1
     and _2); a parent created with more passes its CCVTreeOptions."""
+    assert height >= 1
     if options is None:
         options = CCVTreeOptions(operator_key, numeric)
     assert options.operator_key == operator_key and options.numeric == numeric
@@ -1244,7 +1250,7 @@ def all_scripts_ccv(depth, operator_key, join_heights=(0,), exit_ks=(1,),
         out["UPDATE"] = _update_script_ccv0(depth, operator_key, sparse)
         if profile == "D":
             for h in evict_heights:
-                if h <= depth:
+                if 1 <= h <= depth:
                     out[f"EVICT_SUBTREE_{h}"] = _evict_subtree_script_ccv0(depth, h, operator_key)
         return out
     out = {f"EXIT_{k}": exit_script_ccv(depth, k, profile) for k in exit_ks}
@@ -1256,6 +1262,6 @@ def all_scripts_ccv(depth, operator_key, join_heights=(0,), exit_ks=(1,),
     out["UPDATE"] = update_script_ccv(depth, operator_key, profile)
     if profile == "D":
         for h in evict_heights:
-            if h <= depth:
+            if 1 <= h <= depth:
                 out[f"EVICT_SUBTREE_{h}"] = evict_subtree_script_ccv(depth, h, operator_key)
     return out

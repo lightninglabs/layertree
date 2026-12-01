@@ -1,6 +1,7 @@
-# EXIT_1_TOWER (CCV tier, tower-delegable exit, dense, D=4): 770 bytes
+# EXIT_1_TOWER (CCV tier, tower-delegable exit, dense, D=4): 776 bytes
 # macros in CAPITALS are defined in MACROS_CCV.txt; raw opcodes are wrapped and indented
 
+PROLOGUE_CCV
 OP_DUP OP_TOALTSTACK OP_IF OP_OVER 104 OP_4 OP_SUBSTR OP_CHECKLOCKTIMEVERIFY
   OP_DROP OP_OVER 72 32 OP_SUBSTR OP_CHECKSIGVERIFY OP_ELSE
 TOWER_AUTH

@@ -728,8 +728,9 @@ func midCarveSourceAlt(depth int, sparse, altR bool,
 	dustMin uint64) []Token {
 
 	s := midCarveRules(dustMin) // src(10) claim(10) extras(7)
-	// seq consistency: le32(seq_num) == src.seq
+	// seq consistency: seq_num >= 0 and le32(seq_num) == src.seq
 	s = append(s, Num(20), Op(txscript.OP_PICK), Num(7), Op(txscript.OP_PICK))
+	s = append(s, midNonneg()...)
 	s = append(s, midRoll(7, 2)...)
 	s = append(s, midPadz()...)
 	s = append(s, Op(txscript.OP_EQUALVERIFY))
@@ -884,6 +885,9 @@ func midEvictHashStep(t int64, root bool) []Token {
 // (hash || enc64(sum), sum) pairs, and a mirrored post-order hash pass.
 // Like FULL's it stays out of MidAllScripts.
 func MidEvictSubtreeScript(depth, height int, operatorKey [32]byte) []Token {
+	if height < 1 || height > depth {
+		panic("EVICT_SUBTREE_h needs 1 <= h <= depth")
+	}
 	s := midPrologue()
 	s = append(s, Data(operatorKey[:]), Op(txscript.OP_CHECKSIGVERIFY))
 	s = append(s, midEvictBody(height, operatorKey, midEvictPay())...)
@@ -896,6 +900,9 @@ func MidEvictSubtreeScript(depth, height int, operatorKey [32]byte) []Token {
 // signature, [.. slots] -> [T oh os E_h 0], shared with the CCV tier's
 // 0xC0 numerics, which pass their own payout check.
 func midEvictBody(height int, operatorKey [32]byte, pay []Token) []Token {
+	if height < 1 {
+		panic("EVICT_SUBTREE_h needs h >= 1")
+	}
 	s := []Token{Op(txscript.OP_1)}
 	for i := 0; i < 1<<height; i++ {
 		s = append(s, midEvictLeafStep(operatorKey, pay)...)
@@ -1289,6 +1296,9 @@ func midRewriteHashStep2(t int64, root bool) []Token {
 func MidRewriteScript(depth, height int, operatorKey [32]byte,
 	exitConsent bool) []Token {
 
+	if height < 1 || height > depth {
+		panic("REWRITE_h needs 1 <= h <= depth")
+	}
 	s := midPrologue()
 	s = append(s, Data(operatorKey[:]), Op(txscript.OP_CHECKSIGVERIFY))
 	s = append(s, midRewriteBody(height, exitConsent, midRewritePay())...)
@@ -1311,6 +1321,9 @@ func midRewriteBody(height int, exitConsent bool, pay []Token) []Token {
 func midRewriteBodyR(height int, exitConsent bool, pay []Token,
 	reclaimKey *[32]byte) []Token {
 
+	if height < 1 {
+		panic("REWRITE_h needs h >= 1")
+	}
 	s := []Token{Op(txscript.OP_1)}
 	if reclaimKey != nil {
 		s = append(s, Op(txscript.OP_0), Op(txscript.OP_0))
@@ -1353,6 +1366,9 @@ func midRewriteBodyR(height int, exitConsent bool, pay []Token,
 func MidDetachScript(depth, height int, operatorKey [32]byte,
 	mH [32]byte) []Token {
 
+	if height < 1 || height >= depth {
+		panic("DETACH_h needs 1 <= h < depth")
+	}
 	s := midPrologue()
 	s = append(s, Data(operatorKey[:]), Op(txscript.OP_CHECKSIGVERIFY), // R_h sum zs ws | m r
 		Num(2), Op(txscript.OP_PICK))
@@ -1495,28 +1511,30 @@ func (o MidTreeOptions) Scripts(depth int) []FullNamedScript {
 		add("CLAIM_HM", MidMergeScript(depth, o.TreeID, true, o.ReclaimKey, o.DustMin))
 	}
 	for _, h := range o.EvictHeights {
-		if h <= depth {
+		if h >= 1 && h <= depth {
 			add(fmt.Sprintf("EVICT_SUBTREE_%d", h), MidEvictSubtreeScript(depth, h, o.OperatorKey))
 		}
 	}
 	for _, h := range o.RewriteHeights {
 		switch {
-		case h > depth:
+		case h < 1 || h > depth:
 		case o.ReclaimKey != nil:
 			rk := *o.ReclaimKey
-			add(fmt.Sprintf("REWRITE_R_%d", h), MidRewriteRScript(depth, h, o.OperatorKey, false, rk))
 			if o.RewriteX {
 				add(fmt.Sprintf("REWRITE_XR_%d", h), MidRewriteRScript(depth, h, o.OperatorKey, true, rk))
+			} else {
+				add(fmt.Sprintf("REWRITE_R_%d", h), MidRewriteRScript(depth, h, o.OperatorKey, false, rk))
 			}
 		default:
-			add(fmt.Sprintf("REWRITE_%d", h), MidRewriteScript(depth, h, o.OperatorKey, false))
 			if o.RewriteX {
 				add(fmt.Sprintf("REWRITE_X_%d", h), MidRewriteScript(depth, h, o.OperatorKey, true))
+			} else {
+				add(fmt.Sprintf("REWRITE_%d", h), MidRewriteScript(depth, h, o.OperatorKey, false))
 			}
 		}
 	}
 	for _, h := range o.DetachHeights {
-		if h < depth {
+		if h >= 1 && h < depth {
 			add(fmt.Sprintf("DETACH_%d", h), MidDetachScript(depth, h, o.OperatorKey, o.TapTreeRoot(h)))
 		}
 	}
@@ -1539,6 +1557,9 @@ func (o MidTreeOptions) TapTreeRoot(depth int) [32]byte {
 // and tree_id. For the reference set of 6.2 pass MidReferenceOptions
 // (tools/layertree_mid.py detached_taptree_root).
 func MidDetachedTaptreeRoot(height int, opts MidTreeOptions) [32]byte {
+	if height < 1 {
+		panic("DETACH_h needs h >= 1")
+	}
 	return opts.TapTreeRoot(height)
 }
 

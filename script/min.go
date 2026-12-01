@@ -91,22 +91,29 @@ func MinExitScript(depth int) []Token {
 func minSighashTail() []Token {
 	s := []Token{Num(2), Op(txscript.OP_ROLL), Op(txscript.OP_CAT),
 		Op(txscript.OP_SHA256)}
-	s = append(s, Num(2), Op(txscript.OP_ROLL), Op(txscript.OP_ROT),
-		Op(txscript.OP_SWAP), Op(txscript.OP_CAT), Op(txscript.OP_SHA256))
+	s = append(s, Num(2), Op(txscript.OP_ROLL),
+		Op(txscript.OP_SIZE), Num(8), Op(txscript.OP_EQUALVERIFY),
+		Op(txscript.OP_ROT), Op(txscript.OP_SWAP), Op(txscript.OP_CAT),
+		Op(txscript.OP_SHA256))
 	s = append(s, Op(txscript.OP_FROMALTSTACK), Data([]byte{0x22}),
 		Op(txscript.OP_SWAP), Op(txscript.OP_CAT),
-		Num(3), Op(txscript.OP_ROLL), Op(txscript.OP_CAT),
-		Op(txscript.OP_SHA256))
-	s = append(s, Num(3), Op(txscript.OP_ROLL), Num(4), Op(txscript.OP_ROLL),
+		Num(3), Op(txscript.OP_ROLL),
+		Op(txscript.OP_SIZE), Op(txscript.OP_0NOTEQUAL), Op(txscript.OP_VERIFY),
+		Op(txscript.OP_CAT), Op(txscript.OP_SHA256))
+	s = append(s,
+		Num(3), Op(txscript.OP_ROLL), Op(txscript.OP_SIZE), Num(4), Op(txscript.OP_EQUALVERIFY),
+		Num(4), Op(txscript.OP_ROLL), Op(txscript.OP_SIZE), Num(4), Op(txscript.OP_EQUALVERIFY),
 		Data([]byte{0, 0}), Op(txscript.OP_SWAP), Op(txscript.OP_CAT),
 		Op(txscript.OP_SWAP), Op(txscript.OP_CAT),
-		Num(4), Op(txscript.OP_ROLL), Op(txscript.OP_CAT),
+		Num(4), Op(txscript.OP_ROLL), Op(txscript.OP_SIZE), Num(32), Op(txscript.OP_EQUALVERIFY),
+		Op(txscript.OP_CAT),
 		Op(txscript.OP_ROT), Op(txscript.OP_CAT), Op(txscript.OP_SWAP),
 		Op(txscript.OP_CAT),
-		Num(3), Op(txscript.OP_ROLL), Op(txscript.OP_CAT),
-		Op(txscript.OP_SWAP), Op(txscript.OP_CAT),
+		Num(3), Op(txscript.OP_ROLL), Op(txscript.OP_SIZE), Num(32), Op(txscript.OP_EQUALVERIFY),
+		Op(txscript.OP_CAT), Op(txscript.OP_SWAP), Op(txscript.OP_CAT),
 		Data([]byte{0x02, 0, 0, 0, 0}), Op(txscript.OP_CAT),
-		Op(txscript.OP_SWAP), Op(txscript.OP_CAT),
+		Op(txscript.OP_SWAP), Op(txscript.OP_SIZE), Num(32), Op(txscript.OP_EQUALVERIFY),
+		Op(txscript.OP_CAT),
 		Data([]byte{0x00, 0xff, 0xff, 0xff, 0xff}), Op(txscript.OP_CAT))
 	s = append(s, midTagged(MinTapSighashPrefix)...)
 	gg := make([]byte, 0, 64)

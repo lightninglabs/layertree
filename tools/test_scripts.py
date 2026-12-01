@@ -2188,12 +2188,12 @@ class PendingWorld:
     heights 1 and 2, in the credit-leaf configuration (UPDATE^x, exact exits,
     REWRITE_h^x)."""
 
-    def __init__(self, depth):
+    def __init__(self, depth, rewrite_x=True):
         self.depth = depth
         self.rk = pubkey_x(RECLAIM_SK)
         op_pk = pubkey_x(sk("operator"))
         self.opts = ls.TreeOptions(op_pk, TREE_ID, exit_ks=(1,), exact=True, update_x=True,
-                                   claim=False, claim_x=True, rewrite_heights=(1, 2), rewrite_x=True,
+                                   claim=False, claim_x=True, rewrite_heights=(1, 2), rewrite_x=rewrite_x,
                                    reclaim_key=self.rk, claim_m=True, claim_hm=True)
         self.w = World(depth, "D", scripts=self.opts.at_depth(depth))
         self.rcpt = pubkey_x(sk("rcpt-exit"))
@@ -2431,10 +2431,13 @@ def test_pending_rewrite(depth, verbose=True):
     """The R1/R3 rewrite: a non-interactive window settlement (R3), a reclaim
     and roll of the pending leaf after its deadline (R1), and the negatives
     that keep both away from every other leaf."""
-    pw = PendingWorld(depth)
     T = 700_000
-    P, L = pw.pending(20_000, T), pw.landing(10_000)
-    for name in ("REWRITE_R_1", "REWRITE_XR_1"):
+    for name, rx in (("REWRITE_R_1", False), ("REWRITE_XR_1", True)):
+        pw = PendingWorld(depth, rewrite_x=rx)
+        other_name = "REWRITE_R_1" if rx else "REWRITE_XR_1"
+        check(name in pw.w.compiled and other_name not in pw.w.compiled,
+              f"PendingWorld(rewrite_x={rx}) carries {name} in place of {other_name}")
+        P, L = pw.pending(20_000, T), pw.landing(10_000)
         # R3: settle 7,000 from P into L with the operator's signature alone
         _pending_rewrite(pw, name, 2, 1, {0: P, 1: L},
                          {0: P.with_amount_seq(13_000, 0), 1: L.with_amount_seq(17_000, 0)})
@@ -2658,6 +2661,96 @@ def test_exit_sparse_large(depth=32, n=1 << 16, verbose=True):
     return it, sl_, wl_, occupied, mean
 
 
+def test_covenant_hardening_full():
+    """Regression checks for FULL TreeOptions rewrite_x non-co-emission,
+    height >= 1 cohort bounds, lt.apply_claim full drain (including same-slot
+    CLAIM_X drain), BIP-341 65-byte hash_type handling, negative stack/shift
+    indices, and OP_PUSHDATA4."""
+    op_pk = pubkey_x(sk("operator"))
+    rk = pubkey_x(RECLAIM_SK)
+    for rk_opt, plain_nm, x_nm in ((None, "REWRITE_2", "REWRITE_X_2"),
+                                   (rk, "REWRITE_R_2", "REWRITE_XR_2")):
+        s_plain = ls.TreeOptions(op_pk, TREE_ID, evict_heights=(0, 2), rewrite_heights=(0, 2),
+                                 rewrite_x=False, detach_heights=(0, 2), reclaim_key=rk_opt).at_depth(4)
+        s_x = ls.TreeOptions(op_pk, TREE_ID, evict_heights=(0, 2), rewrite_heights=(0, 2),
+                             rewrite_x=True, detach_heights=(0, 2), reclaim_key=rk_opt).at_depth(4)
+        check(plain_nm in s_plain and x_nm not in s_plain,
+              f"FULL TreeOptions(rewrite_x=False) emits {plain_nm} alone")
+        check(x_nm in s_x and plain_nm not in s_x,
+              f"FULL TreeOptions(rewrite_x=True) emits {x_nm} in place of {plain_nm}")
+        for zero_nm in ("EVICT_SUBTREE_0", "REWRITE_0", "REWRITE_X_0", "REWRITE_R_0", "REWRITE_XR_0", "DETACH_0"):
+            check(zero_nm not in s_plain and zero_nm not in s_x,
+                  f"FULL TreeOptions drops height=0 script {zero_nm}")
+    for label, fn in (("evict_subtree_script", lambda: ls.evict_subtree_script(4, 0, op_pk)),
+                      ("rewrite_script", lambda: ls.rewrite_script(4, 0, op_pk)),
+                      ("detach_script", lambda: ls.detach_script(4, 0, op_pk, bytes(32))),
+                      ("detached_taptree_root", lambda: ls.detached_taptree_root(0, op_pk, TREE_ID))):
+        try:
+            fn()
+            check(False, f"FULL {label} rejects height=0")
+        except AssertionError:
+            check(True, f"FULL {label} rejects height=0")
+
+    # lt.apply_claim full drain and same-slot CLAIM_X full drain
+    t_ref = lt.Tree(4)
+    src = mk_leaf("credit", 20_000, op_pk, 800_000)
+    src = lt.Leaf(20_000, pubkey_x(sk("rcpt-exit")), pubkey_x(sk("operator-owner")), op_pk, 800_000, 11, 0)
+    t_ref.leaves = {2: src}
+    drained_other = lt.Leaf(20_000, pubkey_x(sk("rcpt-new-exit")), pubkey_x(sk("rcpt-owner")), op_pk, 800_000, 12, 0)
+    t_other = lt.Tree(4); t_other.leaves = {2: src}
+    lt.apply_claim(t_other, 2, 5, drained_other)
+    check(2 not in t_other.leaves and t_other.leaves.get(5) == drained_other,
+          "lt.apply_claim full drain deletes source_slot and inserts claim_slot")
+    t_same = lt.Tree(4); t_same.leaves = {2: src}
+    lt.apply_claim(t_same, 2, 2, drained_other)
+    check(list(t_same.leaves.keys()) == [2] and t_same.leaves[2] == drained_other,
+          "lt.apply_claim full drain into the emptied source_slot succeeds")
+
+    # On-chain FULL CLAIM_X full drain reusing the emptied source slot
+    w = World(4, "D", scripts={"CLAIM_X": ls.claim_script(4, TREE_ID, "D", exit_consent=True)})
+    w.tree.leaves = {2: src, 0: mk_leaf("alice", 50_000)}
+    root = w.tree.root()
+    spath = w.tree.path(2)
+    t1 = w.clone(); lt.apply_claim(t1, 2, 2, drained_other); r1 = t1.root()
+    cpath = w.clone()
+    del cpath.leaves[2]
+    cpath_w = w.path_witness(cpath.path(2))
+    ctx = w.ctx([(r1[1], w.spk(r1))], extra_in=(600, P2WPKH))
+    vsig = schnorr_sign(lt.voucher_msg(TREE_ID, src, drained_other), sk("operator-owner"))
+    xsig = schnorr_sign(ctx.sighash(), sk("rcpt-exit"))
+    w.run("CLAIM_X", cpath_w + w.path_witness(spath) + [src.serialize(), drained_other.serialize(),
+                                                        vsig, xsig, root[0], w.m], ctx)
+    check(True, "FULL CLAIM_X full drain into the emptied source slot succeeds on-chain")
+
+    # BIP-341 65-byte hash_type support in script_sim
+    signer_sk = sk("ht-signer")
+    signer_pk = pubkey_x(signer_sk)
+    prog = assemble([signer_pk, "OP_CHECKSIG"], "c2")
+    ht_ctx = TxContext([(10_000, P2WPKH), (5_000, P2WPKH)], [(9_000, P2WPKH)], tapleaf_hash=lt.tapleaf_hash(prog))
+    for ht in (0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
+        sig65 = schnorr_sign(ht_ctx.sighash(ht), signer_sk) + bytes([ht])
+        Interp(ht_ctx, mode="c2").run(prog, [sig65])
+        check(True, f"script_sim accepts valid 65-byte signature with hash_type {ht:#04x}")
+    for bad_ht in (0x00, 0x04, 0x80, 0x84, 0xff):
+        bad65 = schnorr_sign(ht_ctx.sighash(0x00), signer_sk) + bytes([bad_ht])
+        expect_fail(lambda b=bad65: Interp(ht_ctx, mode="c2").run(prog, [b]),
+                    f"script_sim rejects 65-byte signature with invalid hash_type {bad_ht:#04x}")
+    ht_ctx_oob = TxContext([(10_000, P2WPKH), (5_000, P2WPKH)], [(9_000, P2WPKH)],
+                           input_index=1, tapleaf_hash=lt.tapleaf_hash(prog))
+    expect_fail(lambda: Interp(ht_ctx_oob, mode="c2").run(prog, [bytes(64) + b"\x03"]),
+                "script_sim rejects SIGHASH_SINGLE when input_index >= len(outputs)")
+
+    # Negative indices on OP_PICK / OP_ROLL / OP_DOWNSHIFT and OP_PUSHDATA4
+    for op in ("OP_PICK", "OP_ROLL"):
+        s_neg = assemble(["OP_1", "OP_1", b"\x81", op, "OP_2DROP", "OP_1"], "c0")
+        expect_fail(lambda sc=s_neg: Interp(None, mode="c0").run(sc, []), f"script_sim rejects negative {op}")
+    big_blob = b"\xab" * 70_000
+    s_big = assemble([big_blob, "OP_SIZE", 70_000, "OP_EQUALVERIFY", "OP_DROP", 1], "c2")
+    check(s_big[0] == 0x4e, "assemble emits OP_PUSHDATA4 for >65535-byte push")
+    Interp(None, mode="c2").run(s_big, [])
+    check(True, "Interp decodes OP_PUSHDATA4 cleanly")
+
+
 if __name__ == "__main__" and "--subtree" not in sys.argv and "--rewrite" not in sys.argv:
     for d, h in ((16, 2), (16, 4)):
         test_evict_subtree(d, h)
@@ -2696,6 +2789,7 @@ if __name__ == "__main__" and "--subtree" not in sys.argv and "--rewrite" not in
         test_all(d, "S")
     ls.COMPRESSION["S"] = "empty"
     test_splice_edges()
+    test_covenant_hardening_full()
     test_exit_sparse_large()
     print(f"\n{CHECKS} checks, {FAILS} failures")
     sys.exit(1 if FAILS else 0)

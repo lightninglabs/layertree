@@ -682,7 +682,7 @@ def htlc_success_script(payment_hash, claim_key):
 
 def htlc_timeout_script(cltv_expiry, claim_key):
     """HTLC_TIMEOUT (C.4.1). Witness: <claim_sig>."""
-    assert len(claim_key) == 32
+    assert len(claim_key) == 32 and 0 <= cltv_expiry < 500_000_000
     return [cltv_expiry, "OP_CHECKLOCKTIMEVERIFY", "OP_DROP",
             claim_key, "OP_CHECKSIG"]
 
@@ -850,6 +850,7 @@ def _hash_step(t_depth):
 def evict_subtree_script(depth, height, operator_key):
     """witness (bottom..top) = [dir sc]*(D-h)  leaf_{2^h-1} ... leaf_0  sig  r  m
     (leaf_0 on top; each leaf element is 116 bytes or empty)."""
+    assert 1 <= height <= depth
     s = prologue() + [operator_key, "OP_CHECKSIGVERIFY"]     # ...leaves | m r
     s += ["OP_1", "OP_TOALTSTACK", NODE_PREFIX]               # T          | m r 1
     # fixed post-order program over a complete tree of height h; `d` tracks
@@ -1067,7 +1068,7 @@ def rewrite_machine(height, exit_consent=False, pay=None, reclaim_key=None):
     hoists the constants Z, L and T (and, in the reclaim form, RECLAIM_KEY
     below Z), runs POSTORDER2(height) and drops the constants again. The
     CCV tier runs the same machine with its own `pay`."""
-    assert reclaim_key is None or height >= 1   # R3 pairs positions 2i and 2i+1
+    assert height >= 1
     rk = [] if reclaim_key is None else [reclaim_key]
     s = ["OP_1", "OP_TOALTSTACK"] + rk + [                    #            | m r 1
          lt.EMPTY_LEAF_HASH, LEAF_PREFIX, NODE_PREFIX]        # [rk] Z L T (hoisted constants)
@@ -1102,6 +1103,7 @@ def rewrite_script(depth, height, operator_key, exit_consent=False, reclaim_key=
     requires it, xsig_i only under ^x and only where sig_i is present).
     With reclaim_key this is the reclaim form of 7.9 rule 8 (h >= 1).
     """
+    assert 1 <= height <= depth
     s = prologue() + [operator_key, "OP_CHECKSIGVERIFY"]     # ...blocks | m r
     s += rewrite_machine(height, exit_consent, reclaim_key=reclaim_key)
     s += levels("D", depth, height)
@@ -1180,18 +1182,18 @@ class TreeOptions:
                     out[name] = merge_script(depth, self.tree_id, hashlock=hl,
                                              reclaim_key=self.reclaim_key, dust_min=self.dust_min)
             for h in self.evict_heights:
-                if h <= depth:
+                if 1 <= h <= depth:
                     out[f"EVICT_SUBTREE_{h}"] = evict_subtree_script(depth, h, op)
             rk = self.reclaim_key
             r = "R" if rk is not None else ""
+            x = self.rewrite_x
             for h in self.rewrite_heights:
-                if h <= depth and (rk is None or h >= 1):
-                    out[f"REWRITE_{r}{'_' if r else ''}{h}"] = rewrite_script(depth, h, op, reclaim_key=rk)
-                    if self.rewrite_x:
-                        out[f"REWRITE_X{r}_{h}"] = rewrite_script(depth, h, op, exit_consent=True,
-                                                                 reclaim_key=rk)
+                if 1 <= h <= depth:
+                    tag = f"{'X' if x else ''}{r}"
+                    name = f"REWRITE_{tag}_{h}" if tag else f"REWRITE_{h}"
+                    out[name] = rewrite_script(depth, h, op, exit_consent=x, reclaim_key=rk)
             for h in self.detach_heights:
-                if h < depth:
+                if 1 <= h < depth:
                     out[f"DETACH_{h}"] = detach_script(depth, h, op, self.taptree_root(h))
         return out
 
@@ -1211,6 +1213,7 @@ def detached_taptree_root(height, operator_key, tree_id, options=None):
     rewrites or detaches passes its TreeOptions, and the child keeps every
     one that fits depth h. The detached tree inherits tree_id, so vouchers
     against its leaves survive the detach."""
+    assert height >= 1
     if options is None:
         options = TreeOptions(operator_key, tree_id)
     assert options.operator_key == operator_key and options.tree_id == tree_id
@@ -1222,7 +1225,7 @@ def detach_script(depth, height, operator_key, m_h):
 
     m_h is the parent's option set compiled at depth h (7.10 rule 3),
     from detached_taptree_root or TreeOptions.taptree_root."""
-    assert len(m_h) == 32
+    assert len(m_h) == 32 and 1 <= height < depth
     e_h = lt.empty_node(height)[0]
     s = prologue() + [operator_key, "OP_CHECKSIGVERIFY"]     # R_h sum8          | m r
     s += ["OP_SIZE", 8, "OP_EQUALVERIFY",

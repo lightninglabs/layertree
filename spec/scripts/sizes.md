@@ -104,23 +104,23 @@ add 41 bytes per additional non-empty sibling (about log2 N in total); the S/655
 | MID/D | 16 | JOIN_2 | 2884 | 794 | 129 | 3807 | n/a (0xC0) | 1 |
 | MID/D | 16 | JOINK_2 | 5885 | 1637 | 129 | 7651 | n/a (0xC0) | 1 |
 | MID/D | 16 | UPDATE | 3479 | 1156 | 129 | 4764 | n/a (0xC0) | 2 |
-| MID/D | 16 | CLAIM | 6526 | 1840 | 129 | 8495 | n/a (0xC0) | 1 |
+| MID/D | 16 | CLAIM | 6530 | 1840 | 129 | 8499 | n/a (0xC0) | 1 |
 | MID/S | 31 | EXIT_1 (owner) | 9402 | 796 | 129 | 10327 | n/a (0xC0) | 1 |
 | MID/S | 31 | EXIT_1 (evict) | 9402 | 797 | 129 | 10328 | n/a (0xC0) | 1 |
 | MID/S | 31 | JOIN_0 | 9382 | 783 | 129 | 10294 | n/a (0xC0) | 1 |
 | MID/S | 31 | JOINK_2 | 18241 | 1433 | 129 | 19803 | n/a (0xC0) | 1 |
 | MID/S | 31 | UPDATE | 9525 | 1002 | 129 | 10656 | n/a (0xC0) | 2 |
-| MID/S | 31 | CLAIM | 18596 | 1551 | 129 | 20276 | n/a (0xC0) | 1 |
+| MID/S | 31 | CLAIM | 18600 | 1551 | 129 | 20280 | n/a (0xC0) | 1 |
 | MID/D | 16 | UPDATE_X | 3483 | 1225 | 129 | 4837 | n/a (0xC0) | 3 |
 | MID/S | 31 | UPDATE_X | 9529 | 1032 | 129 | 10690 | n/a (0xC0) | 3 |
-| MID/D | 16 | CLAIM_H | 6534 | 1869 | 129 | 8532 | n/a (0xC0) | 1 |
-| MID/S | 31 | CLAIM_H | 18604 | 1446 | 129 | 20179 | n/a (0xC0) | 1 |
-| MID/D | 16 | SPLIT | 6371 | 1821 | 129 | 8321 | n/a (0xC0) | 1 |
-| MID/S | 31 | SPLIT | 18441 | 1420 | 129 | 19990 | n/a (0xC0) | 1 |
-| MID/D | 16 | CLAIM_X | 6530 | 1901 | 129 | 8560 | n/a (0xC0) | 2 |
-| MID/D | 16 | CLAIM_HX | 6538 | 1933 | 129 | 8600 | n/a (0xC0) | 2 |
-| MID/S | 31 | CLAIM_X | 18600 | 1483 | 129 | 20212 | n/a (0xC0) | 2 |
-| MID/S | 31 | CLAIM_HX | 18608 | 1515 | 129 | 20252 | n/a (0xC0) | 2 |
+| MID/D | 16 | CLAIM_H | 6538 | 1869 | 129 | 8536 | n/a (0xC0) | 1 |
+| MID/S | 31 | CLAIM_H | 18608 | 1446 | 129 | 20183 | n/a (0xC0) | 1 |
+| MID/D | 16 | SPLIT | 6375 | 1821 | 129 | 8325 | n/a (0xC0) | 1 |
+| MID/S | 31 | SPLIT | 18445 | 1420 | 129 | 19994 | n/a (0xC0) | 1 |
+| MID/D | 16 | CLAIM_X | 6534 | 1901 | 129 | 8564 | n/a (0xC0) | 2 |
+| MID/D | 16 | CLAIM_HX | 6542 | 1933 | 129 | 8604 | n/a (0xC0) | 2 |
+| MID/S | 31 | CLAIM_X | 18604 | 1483 | 129 | 20216 | n/a (0xC0) | 2 |
+| MID/S | 31 | CLAIM_HX | 18612 | 1515 | 129 | 20256 | n/a (0xC0) | 2 |
 | MID/D | 16 | EXIT_1_TOWER | 3488 | 978 | 129 | 4595 | n/a (0xC0) | 1 |
 | MID/S | 31 | EXIT_1_TOWER | 9523 | 796 | 129 | 10448 | n/a (0xC0) | 1 |
 | MID/D | 16 | DETACH_8 | 2174 | 534 | 129 | 2837 | n/a (0xC0) | 1 |
@@ -135,83 +135,83 @@ add 41 bytes per additional non-empty sibling (about log2 N in total); the S/655
 | MID/D | 16 | REWRITE_5 (32 positions, exit) | 20522 | 6851 | 129 | 27502 | n/a (0xC0) | 33 |
 | MID/D | 16 | REWRITE_5 (32 positions, top-up) | 20522 | 8739 | 129 | 29390 | n/a (0xC0) | 1 |
 | MID/D | 16 | REWRITE_5 (32 positions, top-up, amount-only slots) | 20522 | 5027 | 129 | 25678 | n/a (0xC0) | 1 |
-| MIN/D | 16 | EXIT_1 (owner) | 3640 | 1175 | 129 | 4944 | n/a (0xC0) | 2 |
-| MIN/D | 16 | SPLIT | 6655 | 2018 | 129 | 8802 | n/a (0xC0) | 2 |
-| CCV/D | 16 | EXIT_1 (owner) | 1716 | 838 | 129 | 2683 | 2319297 | 1 |
-| CCV/D | 16 | EXIT_1 (evict) | 1716 | 839 | 129 | 2684 | 2319708 | 1 |
-| CCV/D | 16 | EXIT_1 (terminal) | 1716 | 837 | 129 | 2682 | 1819116 | 1 |
-| CCV/D | 16 | JOIN_2 | 1456 | 679 | 129 | 2264 | 1769620 | 1 |
-| CCV/D | 16 | JOINK_2 | 3160 | 1461 | 129 | 4750 | 2116003 | 1 |
-| CCV/D | 16 | UPDATE | 1760 | 1016 | 129 | 2905 | 2328505 | 2 |
-| CCV/D | 16 | EXIT_2 | 3362 | 1677 | 129 | 5168 | 3638843 | 2 |
-| CCV/D | 16 | EVICT_SUBTREE_1 | 1962 | 681 | 129 | 2772 | 1797718 | 1 |
-| CCV/D | 16 | UPDATE_X | 1767 | 1080 | 129 | 2976 | 2829006 | 3 |
-| CCV/D | 16 | SPLIT | 3378 | 1610 | 129 | 5117 | 2151472 | 1 |
-| CCV/S | 32 | EXIT_1 (owner) | 4762 | 262 | 129 | 5153 | 2909594 | 1 |
-| CCV/S | 32 | EXIT_1 (evict) | 4762 | 263 | 129 | 5154 | 2910005 | 1 |
-| CCV/S | 32 | EXIT_1 (terminal) | 4762 | 180 | 129 | 5071 | 2409888 | 1 |
-| CCV/S | 32 | JOIN_0 | 4746 | 303 | 129 | 5178 | 2407918 | 1 |
-| CCV/S | 32 | JOINK_2 | 9388 | 542 | 129 | 10059 | 3315587 | 1 |
-| CCV/S | 32 | UPDATE | 4970 | 483 | 129 | 5582 | 2931368 | 2 |
-| CCV/S | 32 | EXIT_2 | 9454 | 566 | 129 | 10149 | 4819006 | 2 |
-| CCV/S | 32 | UPDATE_X | 4977 | 547 | 129 | 5653 | 3431860 | 3 |
-| CCV/S | 32 | SPLIT | 9472 | 419 | 129 | 10020 | 3332803 | 1 |
-| CCV-c0/D | 16 | EXIT_1 (owner, c0) | 3002 | 914 | 129 | 4045 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EXIT_1 (evict, c0) | 3002 | 915 | 129 | 4046 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EXIT_1 (terminal, c0) | 3002 | 904 | 129 | 4035 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | JOIN_2 (c0) | 2516 | 730 | 129 | 3375 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | UPDATE (c0) | 3119 | 1092 | 129 | 4340 | n/a (0xC0) | 2 |
-| CCV-c0/D | 16 | UPDATE_X (c0) | 3123 | 1156 | 129 | 4408 | n/a (0xC0) | 3 |
-| CCV-c0/D | 16 | EXIT_2 (c0) | 5883 | 1824 | 129 | 7836 | n/a (0xC0) | 2 |
-| CCV-c0/S | 31 | EXIT_1 (owner, c0) | 9037 | 732 | 129 | 9898 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | EXIT_1 (evict, c0) | 9037 | 733 | 129 | 9899 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | EXIT_1 (terminal, c0) | 9037 | 656 | 129 | 9822 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | JOIN_0 (c0) | 9014 | 719 | 129 | 9862 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | UPDATE (c0) | 9165 | 905 | 129 | 10199 | n/a (0xC0) | 2 |
-| CCV-c0/S | 31 | UPDATE_X (c0) | 9169 | 969 | 129 | 10267 | n/a (0xC0) | 3 |
-| CCV-c0/S | 31 | EXIT_2 (c0) | 17953 | 1443 | 129 | 19525 | n/a (0xC0) | 2 |
-| CCV/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 2340 | 987 | 129 | 3456 | 3332386 | 1 |
-| CCV/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 4960 | 2065 | 129 | 7154 | 8522510 | 1 |
-| CCV/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 15968 | 6391 | 129 | 22488 | 28379132 | 1 |
-| CCV-c0/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 3817 | 1093 | 129 | 5039 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 7673 | 2353 | 129 | 10155 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 24057 | 7397 | 129 | 31583 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | SPLIT | 6001 | 1757 | 129 | 7887 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | SPLIT | 18071 | 1356 | 129 | 19556 | n/a (0xC0) | 1 |
-| CCV/D | 16 | CLAIM | 3490 | 1626 | 129 | 5245 | 2170959 | 1 |
-| CCV/D | 16 | CLAIM_H | 3498 | 1658 | 129 | 5285 | 2175121 | 1 |
-| CCV/S | 32 | CLAIM | 9584 | 419 | 129 | 10132 | 3352194 | 1 |
-| CCV/S | 32 | CLAIM_H | 9592 | 451 | 129 | 10172 | 3356356 | 1 |
-| CCV-c0/D | 16 | CLAIM | 6156 | 1773 | 129 | 8058 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | CLAIM_H | 6164 | 1805 | 129 | 8098 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | CLAIM | 18226 | 1350 | 129 | 19705 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | CLAIM_H | 18234 | 1382 | 129 | 19745 | n/a (0xC0) | 1 |
-| CCV/D | 16 | CLAIM_X | 3497 | 1690 | 129 | 5316 | 2671451 | 2 |
-| CCV/D | 16 | CLAIM_HX | 3505 | 1722 | 129 | 5356 | 2675613 | 2 |
-| CCV/S | 32 | CLAIM_X | 9591 | 483 | 129 | 10203 | 3852722 | 2 |
-| CCV/S | 32 | CLAIM_HX | 9599 | 515 | 129 | 10243 | 3856884 | 2 |
-| CCV-c0/D | 16 | CLAIM_X | 6160 | 1837 | 129 | 8126 | n/a (0xC0) | 2 |
-| CCV-c0/D | 16 | CLAIM_HX | 6168 | 1869 | 129 | 8166 | n/a (0xC0) | 2 |
-| CCV-c0/S | 31 | CLAIM_X | 18230 | 1419 | 129 | 19778 | n/a (0xC0) | 2 |
-| CCV-c0/S | 31 | CLAIM_HX | 18238 | 1451 | 129 | 19818 | n/a (0xC0) | 2 |
-| CCV/D | 16 | DETACH_8 | 973 | 433 | 129 | 1535 | 2154472 | 1 |
-| CCV-c0/D | 16 | DETACH_8 | 1628 | 470 | 129 | 2227 | n/a (0xC0) | 1 |
-| CCV/D | 16 | REWRITE_2 (4 positions, mixed) | 2482 | 1464 | 129 | 4075 | 3413485 | 3 |
-| CCV/D | 16 | REWRITE_4 (16 positions, mixed) | 5471 | 4035 | 129 | 9635 | 7862121 | 10 |
-| CCV/D | 16 | REWRITE_X_4 (16 positions, mixed) | 5769 | 4611 | 129 | 10509 | 12371733 | 19 |
-| CCV/D | 16 | REWRITE_6 (64 positions, mixed) | 18115 | 14040 | 129 | 32284 | 26775723 | 37 |
-| CCV/D | 16 | REWRITE_6 (64 positions, update) | 18115 | 19419 | 129 | 37663 | 36573255 | 65 |
-| CCV/D | 16 | REWRITE_6 (64 positions, exit) | 18115 | 11995 | 129 | 30239 | 67828173 | 65 |
-| CCV-c0/D | 16 | REWRITE_2 (4 positions, mixed) | 4703 | 1578 | 129 | 6410 | n/a (0xC0) | 3 |
-| CCV-c0/D | 16 | REWRITE_4 (16 positions, mixed) | 11260 | 4372 | 129 | 15761 | n/a (0xC0) | 10 |
-| CCV-c0/D | 16 | REWRITE_X_4 (16 positions, mixed) | 11420 | 4948 | 129 | 16497 | n/a (0xC0) | 19 |
-| CCV-c0/D | 16 | REWRITE_5 (32 positions, update) | 20290 | 10723 | 129 | 31142 | n/a (0xC0) | 33 |
-| CCV-c0/D | 16 | REWRITE_5 (32 positions, exit) | 20290 | 6787 | 129 | 27206 | n/a (0xC0) | 33 |
-| CCV/D | 16 | REWRITE_6 (64 positions, top-up) | 18115 | 15323 | 129 | 33567 | 4562759 | 1 |
-| CCV/D | 16 | REWRITE_6 (64 positions, top-up, amount-only elements) | 18115 | 8411 | 129 | 26655 | 4629063 | 1 |
-| CCV-c0/D | 16 | REWRITE_5 (32 positions, top-up) | 20290 | 8675 | 129 | 29094 | n/a (0xC0) | 1 |
-| CCV-c0/D | 16 | REWRITE_5 (32 positions, top-up, amount-only elements) | 20290 | 4963 | 129 | 25382 | n/a (0xC0) | 1 |
-| CCV/D | 16 | EXIT_1_TOWER | 1826 | 838 | 129 | 2793 | 2331249 | 1 |
-| CCV/S | 32 | EXIT_1_TOWER | 4872 | 262 | 129 | 5263 | 2921546 | 1 |
-| CCV-c0/D | 16 | EXIT_1_TOWER | 3123 | 914 | 129 | 4166 | n/a (0xC0) | 1 |
-| CCV-c0/S | 31 | EXIT_1_TOWER | 9158 | 732 | 129 | 10019 | n/a (0xC0) | 1 |
+| MIN/D | 16 | EXIT_1 (owner) | 3664 | 1175 | 129 | 4968 | n/a (0xC0) | 2 |
+| MIN/D | 16 | SPLIT | 6683 | 2018 | 129 | 8830 | n/a (0xC0) | 2 |
+| CCV/D | 16 | EXIT_1 (owner) | 1722 | 838 | 129 | 2689 | 2319297 | 1 |
+| CCV/D | 16 | EXIT_1 (evict) | 1722 | 839 | 129 | 2690 | 2319708 | 1 |
+| CCV/D | 16 | EXIT_1 (terminal) | 1722 | 837 | 129 | 2688 | 1819116 | 1 |
+| CCV/D | 16 | JOIN_2 | 1462 | 679 | 129 | 2270 | 1769620 | 1 |
+| CCV/D | 16 | JOINK_2 | 3166 | 1461 | 129 | 4756 | 2116003 | 1 |
+| CCV/D | 16 | UPDATE | 1766 | 1016 | 129 | 2911 | 2328505 | 2 |
+| CCV/D | 16 | EXIT_2 | 3368 | 1677 | 129 | 5174 | 3638843 | 2 |
+| CCV/D | 16 | EVICT_SUBTREE_1 | 1968 | 681 | 129 | 2778 | 1797718 | 1 |
+| CCV/D | 16 | UPDATE_X | 1773 | 1080 | 129 | 2982 | 2829006 | 3 |
+| CCV/D | 16 | SPLIT | 3384 | 1610 | 129 | 5123 | 2151472 | 1 |
+| CCV/S | 32 | EXIT_1 (owner) | 4768 | 262 | 129 | 5159 | 2909594 | 1 |
+| CCV/S | 32 | EXIT_1 (evict) | 4768 | 263 | 129 | 5160 | 2910005 | 1 |
+| CCV/S | 32 | EXIT_1 (terminal) | 4768 | 180 | 129 | 5077 | 2409888 | 1 |
+| CCV/S | 32 | JOIN_0 | 4752 | 303 | 129 | 5184 | 2407918 | 1 |
+| CCV/S | 32 | JOINK_2 | 9394 | 542 | 129 | 10065 | 3315587 | 1 |
+| CCV/S | 32 | UPDATE | 4976 | 483 | 129 | 5588 | 2931368 | 2 |
+| CCV/S | 32 | EXIT_2 | 9460 | 566 | 129 | 10155 | 4819006 | 2 |
+| CCV/S | 32 | UPDATE_X | 4983 | 547 | 129 | 5659 | 3431860 | 3 |
+| CCV/S | 32 | SPLIT | 9478 | 419 | 129 | 10026 | 3332803 | 1 |
+| CCV-c0/D | 16 | EXIT_1 (owner, c0) | 3005 | 914 | 129 | 4048 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EXIT_1 (evict, c0) | 3005 | 915 | 129 | 4049 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EXIT_1 (terminal, c0) | 3005 | 904 | 129 | 4038 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | JOIN_2 (c0) | 2519 | 730 | 129 | 3378 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | UPDATE (c0) | 3122 | 1092 | 129 | 4343 | n/a (0xC0) | 2 |
+| CCV-c0/D | 16 | UPDATE_X (c0) | 3126 | 1156 | 129 | 4411 | n/a (0xC0) | 3 |
+| CCV-c0/D | 16 | EXIT_2 (c0) | 5886 | 1824 | 129 | 7839 | n/a (0xC0) | 2 |
+| CCV-c0/S | 31 | EXIT_1 (owner, c0) | 9040 | 732 | 129 | 9901 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | EXIT_1 (evict, c0) | 9040 | 733 | 129 | 9902 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | EXIT_1 (terminal, c0) | 9040 | 656 | 129 | 9825 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | JOIN_0 (c0) | 9017 | 719 | 129 | 9865 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | UPDATE (c0) | 9168 | 905 | 129 | 10202 | n/a (0xC0) | 2 |
+| CCV-c0/S | 31 | UPDATE_X (c0) | 9172 | 969 | 129 | 10270 | n/a (0xC0) | 3 |
+| CCV-c0/S | 31 | EXIT_2 (c0) | 17956 | 1443 | 129 | 19528 | n/a (0xC0) | 2 |
+| CCV/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 2346 | 987 | 129 | 3462 | 3332386 | 1 |
+| CCV/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 4966 | 2065 | 129 | 7160 | 8522510 | 1 |
+| CCV/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 15974 | 6391 | 129 | 22494 | 28379132 | 1 |
+| CCV-c0/D | 16 | EVICT_SUBTREE_2 (4 positions, every fifth exited) | 3820 | 1093 | 129 | 5042 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EVICT_SUBTREE_4 (16 positions, every fifth exited) | 7676 | 2353 | 129 | 10158 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | EVICT_SUBTREE_6 (64 positions, every fifth exited) | 24060 | 7397 | 129 | 31586 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | SPLIT | 6008 | 1757 | 129 | 7894 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | SPLIT | 18078 | 1356 | 129 | 19563 | n/a (0xC0) | 1 |
+| CCV/D | 16 | CLAIM | 3496 | 1626 | 129 | 5251 | 2170959 | 1 |
+| CCV/D | 16 | CLAIM_H | 3504 | 1658 | 129 | 5291 | 2175121 | 1 |
+| CCV/S | 32 | CLAIM | 9590 | 419 | 129 | 10138 | 3352194 | 1 |
+| CCV/S | 32 | CLAIM_H | 9598 | 451 | 129 | 10178 | 3356356 | 1 |
+| CCV-c0/D | 16 | CLAIM | 6163 | 1773 | 129 | 8065 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | CLAIM_H | 6171 | 1805 | 129 | 8105 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | CLAIM | 18233 | 1350 | 129 | 19712 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | CLAIM_H | 18241 | 1382 | 129 | 19752 | n/a (0xC0) | 1 |
+| CCV/D | 16 | CLAIM_X | 3503 | 1690 | 129 | 5322 | 2671451 | 2 |
+| CCV/D | 16 | CLAIM_HX | 3511 | 1722 | 129 | 5362 | 2675613 | 2 |
+| CCV/S | 32 | CLAIM_X | 9597 | 483 | 129 | 10209 | 3852722 | 2 |
+| CCV/S | 32 | CLAIM_HX | 9605 | 515 | 129 | 10249 | 3856884 | 2 |
+| CCV-c0/D | 16 | CLAIM_X | 6167 | 1837 | 129 | 8133 | n/a (0xC0) | 2 |
+| CCV-c0/D | 16 | CLAIM_HX | 6175 | 1869 | 129 | 8173 | n/a (0xC0) | 2 |
+| CCV-c0/S | 31 | CLAIM_X | 18237 | 1419 | 129 | 19785 | n/a (0xC0) | 2 |
+| CCV-c0/S | 31 | CLAIM_HX | 18245 | 1451 | 129 | 19825 | n/a (0xC0) | 2 |
+| CCV/D | 16 | DETACH_8 | 979 | 433 | 129 | 1541 | 2154472 | 1 |
+| CCV-c0/D | 16 | DETACH_8 | 1631 | 470 | 129 | 2230 | n/a (0xC0) | 1 |
+| CCV/D | 16 | REWRITE_2 (4 positions, mixed) | 2488 | 1464 | 129 | 4081 | 3413485 | 3 |
+| CCV/D | 16 | REWRITE_4 (16 positions, mixed) | 5477 | 4035 | 129 | 9641 | 7862121 | 10 |
+| CCV/D | 16 | REWRITE_X_4 (16 positions, mixed) | 5775 | 4611 | 129 | 10515 | 12371733 | 19 |
+| CCV/D | 16 | REWRITE_6 (64 positions, mixed) | 18121 | 14040 | 129 | 32290 | 26775723 | 37 |
+| CCV/D | 16 | REWRITE_6 (64 positions, update) | 18121 | 19419 | 129 | 37669 | 36573255 | 65 |
+| CCV/D | 16 | REWRITE_6 (64 positions, exit) | 18121 | 11995 | 129 | 30245 | 67828173 | 65 |
+| CCV-c0/D | 16 | REWRITE_2 (4 positions, mixed) | 4706 | 1578 | 129 | 6413 | n/a (0xC0) | 3 |
+| CCV-c0/D | 16 | REWRITE_4 (16 positions, mixed) | 11263 | 4372 | 129 | 15764 | n/a (0xC0) | 10 |
+| CCV-c0/D | 16 | REWRITE_X_4 (16 positions, mixed) | 11423 | 4948 | 129 | 16500 | n/a (0xC0) | 19 |
+| CCV-c0/D | 16 | REWRITE_5 (32 positions, update) | 20293 | 10723 | 129 | 31145 | n/a (0xC0) | 33 |
+| CCV-c0/D | 16 | REWRITE_5 (32 positions, exit) | 20293 | 6787 | 129 | 27209 | n/a (0xC0) | 33 |
+| CCV/D | 16 | REWRITE_6 (64 positions, top-up) | 18121 | 15323 | 129 | 33573 | 4562759 | 1 |
+| CCV/D | 16 | REWRITE_6 (64 positions, top-up, amount-only elements) | 18121 | 8411 | 129 | 26661 | 4629063 | 1 |
+| CCV-c0/D | 16 | REWRITE_5 (32 positions, top-up) | 20293 | 8675 | 129 | 29097 | n/a (0xC0) | 1 |
+| CCV-c0/D | 16 | REWRITE_5 (32 positions, top-up, amount-only elements) | 20293 | 4963 | 129 | 25385 | n/a (0xC0) | 1 |
+| CCV/D | 16 | EXIT_1_TOWER | 1832 | 838 | 129 | 2799 | 2331249 | 1 |
+| CCV/S | 32 | EXIT_1_TOWER | 4878 | 262 | 129 | 5269 | 2921546 | 1 |
+| CCV-c0/D | 16 | EXIT_1_TOWER | 3126 | 914 | 129 | 4169 | n/a (0xC0) | 1 |
+| CCV-c0/S | 31 | EXIT_1_TOWER | 9161 | 732 | 129 | 10022 | n/a (0xC0) | 1 |

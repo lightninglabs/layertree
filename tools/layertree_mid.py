@@ -20,17 +20,17 @@ no arbitrary-precision arithmetic. Consequences, all handled here:
   and would pass PADZ as the le32 of a value in [2^31, 2^32): the
   NONNEG check (`OP_DUP OP_DUP OP_ABS OP_EQUALVERIFY`) rejects it wherever a
   witness-supplied number enters a sum (a sibling sum, a leaf amount, a
-  joined sum) or a comparison with a leaf field (the claim leaf's
-  evict_after in the carve rule). Everything else that is summed is
-  derived from those.
+  joined sum), an arithmetic increment (the source leaf's seq in a carve),
+  or a comparison with a leaf field (the claim leaf's evict_after in the
+  carve rule). Everything else that is summed is derived from those.
 * Payouts are exact (8-byte comparison with OP_TX); no fee-from-payout.
 * Sparse positions: direction bits are witness items folded into an
   accumulator that must equal pos_lo, the first 4 bytes of H_pos, which the
   witness supplies split as pos_lo || pos_hi. The nonce is chosen so that
-  pos_lo is a minimal positive CScriptNum (top bit clear, last byte
-  non-zero) below 2^D, since the D-bit accumulator is compared with all
-  32 bits of pos_lo: 25 <= D <= 31, and below D = 31 the nonce needs
-  2^(31-D) times the grinding (pos_ok).
+  pos_lo is a minimal positive four-byte CScriptNum (top bit clear, and
+  either the last byte non-zero or bit 23 set) below 2^D, since the D-bit
+  accumulator is compared with all 32 bits of pos_lo: 24 <= D <= 31, and
+  below D = 31 the nonce needs ~2^(31-D) times the grinding (pos_ok).
 """
 import os
 import sys
@@ -457,8 +457,8 @@ def carve_source(depth, sparse=False, alt_r=True, dust_min=lt.DUST_MIN):
     to the transaction, and with the CCV tier's 0xC0 numerics, which carry
     no r (alt_r=False: the altstack holds .. claim_leaf amt_c on exit)."""
     s = carve_rules(dust_min)                                        # src(10) claim(10) extras(7)
-    # seq consistency: le32(seq_num) == src.seq ; consumes zq0 wq0
-    s += [20, "OP_PICK", 7, "OP_PICK"] + roll(7, 2) + padz() + ["OP_EQUALVERIFY"]   # extras -> seq_num zq1 wq1 zs2 ws2
+    # seq consistency: seq_num >= 0 and le32(seq_num) == src.seq ; consumes zq0 wq0
+    s += [20, "OP_PICK", 7, "OP_PICK"] + nonneg() + roll(7, 2) + padz() + ["OP_EQUALVERIFY"]   # extras -> seq_num zq1 wq1 zs2 ws2
     s += ["OP_TOALTSTACK"] * 5                                       # src(10) claim(10) | m r ws2 zs2 wq1 zq1 seq_num
     s += leaf_join() + ["OP_TOALTSTACK"]                             # src(10)           | .. seq_num amt_c claim_leaf
     s += [8, "OP_PICK"] * 5 + ["OP_CAT"] * 4 + ["OP_TOALTSTACK"]     # src(10)           | .. claim_leaf mid
@@ -709,6 +709,7 @@ def evict_body(height, operator_key, pay=None):
     """The tier-independent middle of EVICT_SUBTREE_h after the operator's
     signature: [.. slots] -> [T oh os E_h 0]. Shared with the CCV tier's
     0xC0 numerics, which pass their own payout check as `pay`."""
+    assert height >= 1
     s = ["OP_1"]                                                     # .. slots idx
     for _ in range(1 << height):
         s += _evict_leaf_step(operator_key, pay)                     # .. idx'             | .. (s sc)*
@@ -1059,6 +1060,7 @@ def rewrite_body(height, exit_consent, pay=None, reclaim_key=None):
     tier's 0xC0 numerics, which pass their own exit payout check as
     `pay`, as evict_body is for the sweep. reclaim_key compiles the
     reclaim form (7.9 rule 8), whose machine carries the transfer record."""
+    assert height >= 1
     r = reclaim_key is not None
     s = ["OP_1"] + (["OP_0", "OP_0"] if r else []) + [F.LEAF_PREFIX, E0_SC]    # .. blocks idx [0 0] L Z
     for i in range(1 << height):
@@ -1260,17 +1262,18 @@ class TreeOptions:
                     out[name] = merge_script(depth, self.tree_id, hashlock=hl, reclaim_key=rk,
                                              dust_min=self.dust_min)
             for h in self.evict_heights:
-                if h <= depth:
+                if 1 <= h <= depth:
                     out[f"EVICT_SUBTREE_{h}"] = evict_subtree_script(depth, h, op)
             r = "R" if rk is not None else ""
             for h in self.rewrite_heights:
-                if h <= depth:
-                    out[f"REWRITE_{r}{'_' if r else ''}{h}"] = rewrite_script(depth, h, op, reclaim_key=rk)
+                if 1 <= h <= depth:
                     if self.rewrite_x:
                         out[f"REWRITE_X{r}_{h}"] = rewrite_script(depth, h, op, exit_consent=True,
                                                                  reclaim_key=rk)
+                    else:
+                        out[f"REWRITE_{r}{'_' if r else ''}{h}"] = rewrite_script(depth, h, op, reclaim_key=rk)
             for h in self.detach_heights:
-                if h < depth:
+                if 1 <= h < depth:
                     out[f"DETACH_{h}"] = detach_script(depth, h, op, self.taptree_root(h))
         return out
 
@@ -1286,6 +1289,7 @@ def detached_taptree_root(height, operator_key, tree_id, options=None):
     set compiled for depth h with the same OPERATOR_KEY and tree_id. With
     no options this is the reference set of 6.2 (EXIT_1, EXIT_2, JOIN_0,
     JOINK_2, UPDATE, CLAIM) in this tier."""
+    assert height >= 1
     if options is None:
         options = TreeOptions(operator_key, tree_id)
     assert options.operator_key == operator_key and options.tree_id == tree_id
@@ -1411,12 +1415,15 @@ def w_pos(leaf):
 def pos_ok(leaf, depth=31):
     """Whether the leaf's nonce is usable in a MID sparse tree of `depth`:
     pos_lo must be a minimal positive four-byte CScriptNum (top bit clear,
-    last byte non-zero), and since the script compares the D-bit direction
-    accumulator with all 32 bits of pos_lo, pos_lo must be below 2^depth.
-    With the last byte non-zero that needs depth >= 25; at depth 31 the
-    two conditions coincide (spec 4.5)."""
+    and either byte 3 non-zero or bit 23 set), and since the script compares
+    the D-bit direction accumulator with all 32 bits of pos_lo, pos_lo must
+    be below 2^depth. That needs 24 <= depth <= 31; at depth 31 the upper
+    bound holds whenever the top bit is clear (spec 4.5)."""
+    if not (24 <= depth <= 31):
+        return False
     h = lt.tagged_hash(lt.TAG_POS, leaf.owner_key + lt.le32(leaf.nonce))
-    return (h[3] & 0x80) == 0 and h[3] != 0 and int.from_bytes(h[:4], "little") < (1 << depth)
+    return ((h[3] & 0x80) == 0 and (h[3] != 0 or (h[2] & 0x80) != 0)
+            and int.from_bytes(h[:4], "little") < (1 << depth))
 
 
 def position(leaf, depth):

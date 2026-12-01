@@ -39,7 +39,8 @@ func TestMidPendingReceive(t *testing.T) {
 	// and a RECLAIM_KEY turns every REWRITE_h into its reclaim form.
 	opts := MidTreeOptions{
 		OperatorKey: key, TreeID: tid, ExitKs: []int{1}, UpdateX: true,
-		ClaimX: true, RewriteHeights: []int{1, 2}, RewriteX: true,
+		ClaimX: true, EvictHeights: []int{0}, RewriteHeights: []int{0, 1, 2},
+		RewriteX: true, DetachHeights: []int{0},
 		ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 	}
 	var names []string
@@ -47,7 +48,7 @@ func TestMidPendingReceive(t *testing.T) {
 		names = append(names, s.Name)
 	}
 	want := []string{"EXIT_1", "UPDATE_X", "CLAIM_X", "RECLAIM_1", "CLAIM_M",
-		"CLAIM_HM", "REWRITE_R_1", "REWRITE_XR_1", "REWRITE_R_2", "REWRITE_XR_2"}
+		"CLAIM_HM", "REWRITE_XR_1", "REWRITE_XR_2"}
 	if len(names) != len(want) {
 		t.Fatalf("option set %v, want %v", names, want)
 	}
@@ -55,6 +56,32 @@ func TestMidPendingReceive(t *testing.T) {
 		if names[i] != want[i] {
 			t.Fatalf("option set %v, want %v", names, want)
 		}
+	}
+	optsPlain := opts
+	optsPlain.RewriteX = false
+	names = names[:0]
+	for _, s := range optsPlain.Scripts(4) {
+		names = append(names, s.Name)
+	}
+	wantPlain := []string{"EXIT_1", "UPDATE_X", "CLAIM_X", "RECLAIM_1", "CLAIM_M",
+		"CLAIM_HM", "REWRITE_R_1", "REWRITE_R_2"}
+	if !slicesEqualStr(names, wantPlain) {
+		t.Fatalf("plain option set %v, want %v", names, wantPlain)
+	}
+	for _, fn := range []func(){
+		func() { MidEvictSubtreeScript(4, 0, key) },
+		func() { MidRewriteScript(4, 0, key, false) },
+		func() { MidRewriteRScript(4, 0, key, false, rk) },
+		func() { MidDetachScript(4, 0, key, [32]byte{}) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("expected panic for height=0 MID cohort script")
+				}
+			}()
+			fn()
+		}()
 	}
 	opts.Sparse = true
 	var sparse []string

@@ -1,6 +1,7 @@
-# CLAIM_X (CCV tier, exit-key consent, dense, D=4): 1385 bytes
+# CLAIM_X (CCV tier, exit-key consent, dense, D=4): 1391 bytes
 # macros in CAPITALS are defined in MACROS_CCV.txt; raw opcodes are wrapped and indented
 
+PROLOGUE_CCV
 EXIT_CONSENT(3)
 OP_2 OP_PICK
 LEAF_BODY

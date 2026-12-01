@@ -297,9 +297,10 @@ def test_mid(depth, sparse, verbose=True):
     w.tree = t5
 
     # ---------------- SEQ_FINAL marker (spec 5.2 / 7.5; Appendix C.6.5) ----------------
-    # In MID the CLAIM seq check is a CScriptNum: 0x7FFFFFFF + 1 = 2^31 needs 5 bytes and
-    # fails PADZ, so 0x7FFFFFFF is the non-claimable marker. 0xFFFFFFFF is NOT a marker
-    # here: it is the minimal encoding of -2^31+1, whose successor still fits 4 bytes.
+    # In MID the CLAIM seq check is a non-negative CScriptNum: 0x7FFFFFFF + 1 = 2^31
+    # needs 5 bytes and fails PADZ, so 0x7FFFFFFF is the reachable non-claimable marker
+    # (0x7FFFFFFE -> 0x7FFFFFFF succeeds, 0x7FFFFFFF fails); 0xFFFFFFFF (-2^31+1) has a
+    # 4-byte successor in CScriptNum, so NONNEG on seq_num is what rejects it too.
     def claim_wit(src, src_seq_num, seq1_num, claim, s_src, s_claim):
         w.tree.leaves = {s_alice: w.tree.leaves[s_alice], s_src: src}
         root = w.tree.root()
@@ -323,7 +324,7 @@ def test_mid(depth, sparse, verbose=True):
     for seq, seq_num, seq1_num, claimable in (
             (0x7FFFFFFF, b"\xff\xff\xff\x7f", b"\x00\x00\x00\x80\x00", False),
             (0x7FFFFFFE, b"\xfe\xff\xff\x7f", b"\xff\xff\xff\x7f", True),
-            (0xFFFFFFFF, b"\xff\xff\xff\xff", b"\xfe\xff\xff\xff", True)):
+            (0xFFFFFFFF, b"\xff\xff\xff\xff", b"\xfe\xff\xff\xff", False)):
         src = mk_leaf("chan-src", 1_000_000, seq=seq, sparse=S)
         s_src = w.slot(src, (1 << depth) - 1)
         claim = carve_of(src, "claimant", 40_000, sparse=S)
@@ -333,7 +334,7 @@ def test_mid(depth, sparse, verbose=True):
             w.run("CLAIM", wit, ctx)
             check(True, f"mid: CLAIM with seq {seq:#x} succeeds")
         else:
-            expect_fail(lambda: w.run("CLAIM", wit, ctx), f"mid: CLAIM against SEQ_FINAL {seq:#x} must fail")
+            expect_fail(lambda: w.run("CLAIM", wit, ctx), f"mid: CLAIM against non-claimable seq {seq:#x} must fail")
 
     if verbose:
         print(f"\nMID profile={'S' if S else 'D'} D={depth} taptree leaves={len(w.compiled)}")
@@ -1909,13 +1910,13 @@ class PendingMidWorld:
     and 2, beside UPDATE^x and EXIT_1. Dense unless sparse, where only
     RECLAIM_1 of the receive applies."""
 
-    def __init__(self, depth, sparse=False):
+    def __init__(self, depth, sparse=False, rewrite_x=True):
         self.depth = depth
         self.rk = pubkey_x(RECLAIM_SK)
         self.w = MidWorld(depth, sparse)
         op_pk = self.w.op_pk
         self.opts = M.TreeOptions(op_pk, TREE_ID, sparse=sparse, exit_ks=(1,), update_x=True, claim=False,
-                                  claim_x=True, rewrite_heights=(1, 2), rewrite_x=True,
+                                  claim_x=True, rewrite_heights=(1, 2), rewrite_x=rewrite_x,
                                   reclaim_key=self.rk, claim_m=True, claim_hm=True)
         scripts = self.opts.at_depth(depth)
         for name, toks in scripts.items():
@@ -2211,11 +2212,14 @@ def test_pending_rewrite_mid(depth, verbose=True):
     test_scripts.test_pending_rewrite: a non-interactive settlement (R3),
     a reclaim and roll after the deadline (R1), and the negatives that keep
     both away from every other leaf."""
-    pw = PendingMidWorld(depth)
     T = 700_000
-    P, L = pw.pending(20_000, T), pw.landing(10_000)
     run = _pending_rewrite_mid
-    for name in ("REWRITE_R_1", "REWRITE_XR_1"):
+    for name, rx in (("REWRITE_R_1", False), ("REWRITE_XR_1", True)):
+        pw = PendingMidWorld(depth, rewrite_x=rx)
+        other_name = "REWRITE_R_1" if rx else "REWRITE_XR_1"
+        check(name in pw.w.compiled and other_name not in pw.w.compiled,
+              f"mid: PendingMidWorld(rewrite_x={rx}) carries {name} in place of {other_name}")
+        P, L = pw.pending(20_000, T), pw.landing(10_000)
         run(pw, name, 2, 1, {0: P, 1: L}, {0: P.with_amount_seq(13_000, 0), 1: L.with_amount_seq(17_000, 0)})
         check(True, f"mid: {name} R3 transfer P -> L, operator only, before the deadline")
         run(pw, name, 2, 1, {0: P, 1: L}, {0: P.with_amount_seq(13_000, 0), 1: L.with_amount_seq(17_000, 0)},
@@ -2367,6 +2371,114 @@ def pending_rewrite_full_mid(depth, height, scenario="settle", verbose=True, amo
     return it
 
 
+def test_covenant_hardening_mid():
+    """Regression checks for MID:
+      * NONNEG on seq_num in 0xC0 carve_source (seq=129 -> 0 and seq=130 -> 129
+        voucher revival attacks rejected on both CLAIM and SPLIT, while honest
+        seq=129 -> 130 succeeds);
+      * TreeOptions rewrite_x replacement and height >= 1 cohort bounds;
+      * pos_ok accepting minimal 4-byte nonces in [2^23, 2^24) and on-chain
+        MID sparse JOIN_0 + EXIT_1 at D = 24."""
+    w = MidWorld(4, False)
+    w.compiled = dict(w.compiled)
+    w.compiled["SPLIT"] = assemble(M.split_script(4, False), mode="c0")
+    w.m = lt.taptree_root([lt.tapleaf_hash(c, 0xc0) for c in w.compiled.values()])
+
+    # Honest seq = 129 -> 130 succeeds on CLAIM and SPLIT.
+    src129 = lt.Leaf(50_000, pubkey_x(sk("src-exit")), pubkey_x(sk("src-owner")), w.op_pk, 800_000, 1, 129)
+    w.tree.leaves = {0: src129, 7: mk_leaf("operator", 100_000)}
+    root = w.tree.root()
+    claim = carve_of(src129, "holder", 10_000)
+    honest_src2 = src129.with_amount_seq(40_000, 130)
+    t_ok = w.clone(); t_ok.leaves[0] = honest_src2
+    cpath = t_ok.path(3); t_ok.leaves[3] = claim; r_ok = t_ok.root()
+    spath = w.tree.path(0)
+    ctx_ok = w.ctx([(r_ok[1], w.spk(r_ok))], (600, P2WPKH))
+    base_ok = (list(M.pad(r_ok[1])) + M.w_levels(cpath, lt.EMPTY_NODE, claim.node(), False) +
+               list(M.pad(root[1])) + M.w_levels(spath, src129.node(), honest_src2.node(), False) +
+               M.w_leaf(src129) + M.w_leaf(claim) + M.w_carve_extras(src129, claim))
+    vsig = schnorr_sign(lt.voucher_msg(TREE_ID, src129, claim), sk("src-owner"))
+    w.run("CLAIM", base_ok + [vsig, root[0], w.m], ctx_ok)
+    check(True, "mid: honest CLAIM at seq=129 -> 130 succeeds")
+    osig = schnorr_sign(ctx_ok.sighash(), sk("src-owner"))
+    w.run("SPLIT", base_ok + [osig, root[0], w.m], ctx_ok)
+    check(True, "mid: honest SPLIT at seq=129 -> 130 succeeds")
+
+    # Negative 1 (seq=129 -> 0) and Negative 2 (seq=130 -> 129).
+    for old_seq, neg_seq_num, forged_new_seq in ((129, b"\x81", 0), (130, b"\x82", 129)):
+        src_bad = lt.Leaf(50_000, pubkey_x(sk("src-exit")), pubkey_x(sk("src-owner")), w.op_pk, 800_000, 1, old_seq)
+        w.tree.leaves = {0: src_bad, 7: mk_leaf("operator", 100_000)}
+        rt = w.tree.root()
+        forged_src2 = src_bad.with_amount_seq(40_000, forged_new_seq)
+        tb = w.clone(); tb.leaves[0] = forged_src2
+        cp = tb.path(3); tb.leaves[3] = claim; rb = tb.root()
+        sp = w.tree.path(0)
+        ctx_b = w.ctx([(rb[1], w.spk(rb))], (600, P2WPKH))
+        z_new, w_new = (bytes(4), b"") if forged_new_seq == 0 else (bytes(3), bytes(1))
+        forged_extras = ([neg_seq_num, bytes(3), bytes(1), z_new, w_new] +
+                         list(M.pad(40_000)) + [M.scriptnum(src_bad.evict_after), *M.pad(src_bad.evict_after),
+                                                M.scriptnum(claim.evict_after), *M.pad(claim.evict_after)])
+        body_b = (list(M.pad(rb[1])) + M.w_levels(cp, lt.EMPTY_NODE, claim.node(), False) +
+                  list(M.pad(rt[1])) + M.w_levels(sp, src_bad.node(), forged_src2.node(), False) +
+                  M.w_leaf(src_bad) + M.w_leaf(claim) + forged_extras)
+        vsig_b = schnorr_sign(lt.voucher_msg(TREE_ID, src_bad, claim), sk("src-owner"))
+        osig_b = schnorr_sign(ctx_b.sighash(), sk("src-owner"))
+        expect_fail(lambda b=body_b, v=vsig_b, r=rt, c=ctx_b: w.run("CLAIM", b + [v, r[0], w.m], c),
+                    f"mid: CLAIM rejects negative seq_num ({old_seq} -> {forged_new_seq})")
+        expect_fail(lambda b=body_b, s=osig_b, r=rt, c=ctx_b: w.run("SPLIT", b + [s, r[0], w.m], c),
+                    f"mid: SPLIT rejects negative seq_num ({old_seq} -> {forged_new_seq})")
+
+    # TreeOptions rewrite_x replacement and height >= 1 guards.
+    rk = pubkey_x(RECLAIM_SK)
+    for rk_opt, plain_nm, x_nm in ((None, "REWRITE_2", "REWRITE_X_2"),
+                                   (rk, "REWRITE_R_2", "REWRITE_XR_2")):
+        sp = M.TreeOptions(w.op_pk, TREE_ID, evict_heights=(0, 2), rewrite_heights=(0, 2),
+                           rewrite_x=False, detach_heights=(0, 2), reclaim_key=rk_opt).at_depth(4)
+        sx = M.TreeOptions(w.op_pk, TREE_ID, evict_heights=(0, 2), rewrite_heights=(0, 2),
+                           rewrite_x=True, detach_heights=(0, 2), reclaim_key=rk_opt).at_depth(4)
+        check(plain_nm in sp and x_nm not in sp, f"mid: TreeOptions(rewrite_x=False) emits {plain_nm} alone")
+        check(x_nm in sx and plain_nm not in sx, f"mid: TreeOptions(rewrite_x=True) emits {x_nm} alone")
+        for z in ("EVICT_SUBTREE_0", "REWRITE_0", "REWRITE_X_0", "REWRITE_R_0", "REWRITE_XR_0", "DETACH_0"):
+            check(z not in sp and z not in sx, f"mid: TreeOptions drops {z}")
+    for label, fn in (("evict_subtree_script", lambda: M.evict_subtree_script(4, 0, w.op_pk)),
+                      ("rewrite_script", lambda: M.rewrite_script(4, 0, w.op_pk)),
+                      ("detach_script", lambda: M.detach_script(4, 0, w.op_pk, bytes(32))),
+                      ("detached_taptree_root", lambda: M.detached_taptree_root(0, w.op_pk, TREE_ID))):
+        try:
+            fn()
+            check(False, f"mid: {label} rejects height=0")
+        except AssertionError:
+            check(True, f"mid: {label} rejects height=0")
+
+    # [2^23, 2^24) minimal 4-byte pos_lo at D = 24.
+    lf24 = lt.Leaf(50_000, pubkey_x(sk("d24-exit")), pubkey_x(sk("d24-owner")), lt.NUMS_X, 0, 0, 0)
+    while True:
+        h = lt.tagged_hash(lt.TAG_POS, lf24.owner_key + lt.le32(lf24.nonce))
+        if h[3] == 0 and (h[2] & 0x80) != 0:
+            break
+        lf24.nonce += 1
+    check(M.pos_ok(lf24, 24) and M.pos_ok(lf24, 31) and not M.pos_ok(lf24, 23),
+          "mid: pos_ok accepts [2^23, 2^24) leaf at D=24..31 and rejects D=23")
+    ws24 = MidWorld(24, True)
+    ws24.tree.leaves = {}
+    rt0 = ws24.tree.root()
+    slot24 = M.position(lf24, 24)
+    jpath = ws24.tree.path(slot24)
+    ws24_after = ws24.clone(); ws24_after.leaves[slot24] = lf24; rt1 = ws24_after.root()
+    ctx_j = ws24.ctx([(rt1[1], ws24.spk(rt1))], (lf24.amount + 500, P2WPKH))
+    jwit = (list(M.pad(rt1[1])) + list(M.pad(rt0[1])) + M.w_levels(jpath, lt.EMPTY_NODE, lf24.node(), True) +
+            M.w_pos(lf24) + M.w_leaf(lf24) + [schnorr_sign(ctx_j.sighash(), ws24.op_sk), rt0[0], ws24.m])
+    ws24.run("JOIN_0", jwit, ctx_j)
+    check(True, "mid: sparse JOIN_0 at D=24 with [2^23, 2^24) pos_lo succeeds on-chain")
+    ws24.tree = ws24_after
+    epath = ws24.tree.path(slot24)
+    ctx_e = ws24.ctx([(rt0[1], ws24.spk(rt0)), (lf24.amount, lt.p2tr_spk(lf24.exit_key))], (500, P2WPKH))
+    ewit = (list(M.pad(rt0[1])) + list(M.pad(rt1[1])) + M.w_levels(epath, lf24.node(), lt.EMPTY_NODE, True) +
+            M.w_pos(lf24) + M.w_leaf_exit(lf24) + [schnorr_sign(ctx_e.sighash(), sk("d24-owner")), b"", rt1[0], ws24.m])
+    ws24.run("EXIT_1", ewit, ctx_e)
+    check(True, "mid: sparse EXIT_1 at D=24 with [2^23, 2^24) pos_lo succeeds on-chain")
+
+
 if __name__ == "__main__":
     test_mid(16, False)
     test_mid(31, True)
@@ -2411,5 +2523,6 @@ if __name__ == "__main__":
             pending_rewrite_full_mid(16, h, scenario)
     for h in (5, 6):      # the same cohorts with amount-only slots: what fits the stack limit
         pending_rewrite_full_mid(16, h, "settle", amounts=True)
+    test_covenant_hardening_mid()
     print(f"\n{TS.CHECKS} checks, {TS.FAILS} failures")
     sys.exit(1 if TS.FAILS else 0)

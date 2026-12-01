@@ -190,6 +190,9 @@ func midRewriteR1() []Token {
 func MidRewriteRScript(depth, height int, operatorKey [32]byte,
 	exitConsent bool, reclaimKey [32]byte) []Token {
 
+	if height < 1 || height > depth {
+		panic("the reclaim form of REWRITE_h needs 1 <= h <= depth")
+	}
 	s := midPrologue()
 	s = append(s, Data(operatorKey[:]), Op(txscript.OP_CHECKSIGVERIFY))
 	s = append(s, midRewriteBodyR(height, exitConsent, midRewritePay(), &reclaimKey)...)

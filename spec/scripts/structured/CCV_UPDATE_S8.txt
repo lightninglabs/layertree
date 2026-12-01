@@ -1,6 +1,7 @@
-# UPDATE (CCV tier, sparse, D=8): 1715 bytes
+# UPDATE (CCV tier, sparse, D=8): 1721 bytes
 # macros in CAPITALS are defined in MACROS_CCV.txt; raw opcodes are wrapped and indented
 
+PROLOGUE_CCV
 <OPERATOR_KEY> OP_CHECKSIGVERIFY OP_2 OP_PICK 40 32 OP_SUBSTR
   OP_CHECKSIGVERIFY OP_SIZE 116 OP_EQUALVERIFY OP_SWAP OP_SIZE 116
   OP_EQUALVERIFY

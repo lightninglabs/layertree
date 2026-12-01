@@ -656,21 +656,50 @@ func TestFullPendingOptions(t *testing.T) {
 	o := FullTreeOptions{
 		OperatorKey: key, TreeID: treeID, ExitKs: []int{1},
 		JoinHeights: []int{0}, JoinKs: []int{2}, Exact: true, UpdateX: true,
-		ClaimX: true, RewriteHeights: []int{0, 1, 2}, RewriteX: true,
+		ClaimX: true, EvictHeights: []int{0}, RewriteHeights: []int{0, 1, 2},
+		RewriteX: true, DetachHeights: []int{0},
 		ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 	}
 	var names []string
 	for _, s := range o.Scripts(4) {
 		names = append(names, s.Name)
 		switch s.Name {
-		case "RECLAIM_1", "CLAIM_M", "CLAIM_HM", "REWRITE_R_2", "REWRITE_XR_2":
+		case "RECLAIM_1", "CLAIM_M", "CLAIM_HM", "REWRITE_XR_2":
 			fullCheckScript(t, g, "FULL/D/D4/"+s.Name, s.Tokens)
 		}
 	}
 	want := "EXIT_1 JOIN_0 JOINK_2 UPDATE_X CLAIM_X RECLAIM_1 CLAIM_M CLAIM_HM " +
-		"REWRITE_R_1 REWRITE_XR_1 REWRITE_R_2 REWRITE_XR_2"
+		"REWRITE_XR_1 REWRITE_XR_2"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("pending option set is %q, want %q", got, want)
+	}
+	oPlain := o
+	oPlain.RewriteX = false
+	names = names[:0]
+	for _, s := range oPlain.Scripts(4) {
+		names = append(names, s.Name)
+		if s.Name == "REWRITE_R_2" {
+			fullCheckScript(t, g, "FULL/D/D4/REWRITE_R_2", s.Tokens)
+		}
+	}
+	wantPlain := "EXIT_1 JOIN_0 JOINK_2 UPDATE_X CLAIM_X RECLAIM_1 CLAIM_M CLAIM_HM " +
+		"REWRITE_R_1 REWRITE_R_2"
+	if got := strings.Join(names, " "); got != wantPlain {
+		t.Fatalf("plain pending option set is %q, want %q", got, wantPlain)
+	}
+	for _, fn := range []func(){
+		func() { FullEvictSubtreeScript(4, 0, key) },
+		func() { FullRewriteScript(4, 0, key, false) },
+		func() { FullDetachScript(4, 0, key, [32]byte{}) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("expected panic for height=0 FULL cohort script")
+				}
+			}()
+			fn()
+		}()
 	}
 
 	// A sparse tree keeps RECLAIM_1 and drops the dense-only merges.

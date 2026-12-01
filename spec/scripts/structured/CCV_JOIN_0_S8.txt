@@ -1,6 +1,7 @@
-# JOIN_0 (CCV tier, sparse, D=8): 1491 bytes
+# JOIN_0 (CCV tier, sparse, D=8): 1497 bytes
 # macros in CAPITALS are defined in MACROS_CCV.txt; raw opcodes are wrapped and indented
 
+PROLOGUE_CCV
 <OPERATOR_KEY> OP_CHECKSIGVERIFY OP_SIZE 116 OP_EQUALVERIFY
 LEAF_POS
 SPARSE_SETUP

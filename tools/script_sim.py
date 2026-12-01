@@ -19,7 +19,7 @@ import layertree_ref as lt  # noqa: E402
 
 # ---------------------------------------------------------------- opcodes --
 OPS = {
-    "OP_0": 0x00, "OP_PUSHDATA1": 0x4c, "OP_PUSHDATA2": 0x4d,
+    "OP_0": 0x00, "OP_PUSHDATA1": 0x4c, "OP_PUSHDATA2": 0x4d, "OP_PUSHDATA4": 0x4e,
     "OP_IF": 0x63, "OP_NOTIF": 0x64, "OP_ELSE": 0x67, "OP_ENDIF": 0x68,
     "OP_VERIFY": 0x69, "OP_TOALTSTACK": 0x6b, "OP_FROMALTSTACK": 0x6c,
     "OP_2DROP": 0x6d, "OP_2DUP": 0x6e, "OP_2SWAP": 0x72, "OP_DROP": 0x75,
@@ -115,13 +115,38 @@ def push(data, mode="c2"):
     n = len(data)
     if n == 0:
         return bytes([0x00])
+    if mode == "c0" and data == b"\x81":
+        return bytes([0x4f])
     if n == 1 and 1 <= data[0] <= 16:
         return bytes([0x50 + data[0]])
     if n <= 75:
         return bytes([n]) + data
     if n <= 255:
         return bytes([0x4c, n]) + data
-    return bytes([0x4d]) + n.to_bytes(2, "little") + data
+    if n <= 65535:
+        return bytes([0x4d]) + n.to_bytes(2, "little") + data
+    return bytes([0x4e]) + n.to_bytes(4, "little") + data
+
+
+def check_minimal_push(op, data):
+    """BIP-62 / SCRIPT_VERIFY_MINIMALDATA check for tapleaf 0xC0 pushes."""
+    n = len(data)
+    if n == 0:
+        if op != 0x00:
+            raise ScriptError("non-minimal push of empty data (MINIMALDATA)")
+    elif n == 1 and (1 <= data[0] <= 16 or data[0] == 0x81):
+        raise ScriptError("non-minimal 1-byte push (MINIMALDATA)")
+    elif n <= 75:
+        if op != n:
+            raise ScriptError("non-minimal direct push (MINIMALDATA)")
+    elif n <= 255:
+        if op != 0x4c:
+            raise ScriptError("non-minimal PUSHDATA1 (MINIMALDATA)")
+    elif n <= 65535:
+        if op != 0x4d:
+            raise ScriptError("non-minimal PUSHDATA2 (MINIMALDATA)")
+    elif op != 0x4e:
+        raise ScriptError("non-minimal PUSHDATA4 (MINIMALDATA)")
 
 
 def assemble(tokens, mode="c2"):
@@ -169,6 +194,11 @@ def disassemble(script, names=None):
             n = int.from_bytes(script[i:i + 2], "little")
             d = script[i + 2:i + 2 + n]
             i += 2 + n
+            out.append(fmt(d))
+        elif op == 0x4e:
+            n = int.from_bytes(script[i:i + 4], "little")
+            d = script[i + 4:i + 4 + n]
+            i += 4 + n
             out.append(fmt(d))
         else:
             out.append(OPNAME.get(op, f"OP_UNKNOWN_{op:02x}"))
@@ -224,7 +254,7 @@ class TxContext:
 
     def __init__(self, inputs, outputs, locktime=0, input_index=0, sequences=None,
                  prevouts=None, version=2, tapleaf_hash=bytes(32),
-                 internal_key=None, taptree_root=None):
+                 internal_key=None, taptree_root=None, annex=None):
         # inputs: list of (amount, scriptPubKey); outputs: list of (amount, scriptPubKey)
         self.inputs, self.outputs = inputs, outputs
         self.locktime, self.input_index = locktime, input_index
@@ -232,6 +262,7 @@ class TxContext:
         self.prevouts = prevouts or [(hashlib.sha256(b"prevout%d" % i).digest(), i) for i in range(len(inputs))]
         self.version = version
         self.tapleaf_hash = tapleaf_hash
+        self.annex = annex
         # BIP-443 OP_CHECKCONTRACTVERIFY needs the current input's taproot
         # internal key and taptree Merkle root (the special values -1), and
         # transaction-wide amount state shared by every input's script.
@@ -279,14 +310,41 @@ class TxContext:
         return hashlib.sha256(b"".join(a.to_bytes(8, "little") + lt.compact_size(len(spk)) + spk
                                        for a, spk in self.outputs)).digest()
 
-    def sighash_msg(self):
-        return (b"\x00" + b"\x00" + self.version.to_bytes(4, "little") + self.locktime.to_bytes(4, "little") +
-                self.sha_prevouts() + self.sha_amounts() + self.sha_scriptpubkeys() + self.sha_sequences() +
-                self.sha_outputs() + b"\x02" + self.input_index.to_bytes(4, "little") +
-                self.tapleaf_hash + b"\x00" + b"\xff\xff\xff\xff")
+    def sighash_msg(self, hash_type=0x00):
+        if hash_type != 0x00 and hash_type not in (0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
+            raise ScriptError(f"invalid sighash type {hash_type:#x}")
+        out_type = 1 if hash_type == 0x00 else (hash_type & 0x03)
+        acp = (hash_type & 0x80) != 0
+        annex = getattr(self, "annex", None)
+        if annex is not None and (len(annex) == 0 or annex[0] != 0x50):
+            raise ScriptError("invalid annex prefix")
+        out = bytearray([0x00, hash_type])
+        out += self.version.to_bytes(4, "little") + self.locktime.to_bytes(4, "little")
+        if not acp:
+            out += self.sha_prevouts() + self.sha_amounts() + self.sha_scriptpubkeys() + self.sha_sequences()
+        if out_type == 1:
+            out += self.sha_outputs()
+        out.append(0x03 if annex is not None else 0x02)
+        if acp:
+            txid, vout = self.prevouts[self.input_index]
+            amt, spk = self.inputs[self.input_index]
+            seq = self.sequences[self.input_index]
+            out += txid + vout.to_bytes(4, "little") + amt.to_bytes(8, "little")
+            out += lt.compact_size(len(spk)) + spk + seq.to_bytes(4, "little")
+        else:
+            out += self.input_index.to_bytes(4, "little")
+        if annex is not None:
+            out += hashlib.sha256(lt.compact_size(len(annex)) + annex).digest()
+        if out_type == 3:
+            if self.input_index < 0 or self.input_index >= len(self.outputs):
+                raise ScriptError("SIGHASH_SINGLE: no corresponding output")
+            amt_o, spk_o = self.outputs[self.input_index]
+            out += hashlib.sha256(amt_o.to_bytes(8, "little") + lt.compact_size(len(spk_o)) + spk_o).digest()
+        out += self.tapleaf_hash + b"\x00" + b"\xff\xff\xff\xff"
+        return bytes(out)
 
-    def sighash(self):
-        return lt.tagged_hash("TapSighash", self.sighash_msg())
+    def sighash(self, hash_type=0x00):
+        return lt.tagged_hash("TapSighash", self.sighash_msg(hash_type))
 
 
 # OP_TX selector bits (draft BIP, rustyrussell/bips guilt/varops).
@@ -483,18 +541,37 @@ class Interp:
             op = script[pc]
             pc += 1
             # --- pushes ---
-            if op <= 0x4d:
+            if op <= 0x4e:
                 if op == 0:
                     data = b""
                 elif op <= 75:
+                    if pc + op > len(script):
+                        raise ScriptError("truncated push")
                     data, pc = script[pc:pc + op], pc + op
                 elif op == 0x4c:
+                    if pc + 1 > len(script):
+                        raise ScriptError("truncated PUSHDATA1")
                     n = script[pc]
+                    if pc + 1 + n > len(script):
+                        raise ScriptError("truncated PUSHDATA1")
                     data, pc = script[pc + 1:pc + 1 + n], pc + 1 + n
-                else:
+                elif op == 0x4d:
+                    if pc + 2 > len(script):
+                        raise ScriptError("truncated PUSHDATA2")
                     n = int.from_bytes(script[pc:pc + 2], "little")
+                    if pc + 2 + n > len(script):
+                        raise ScriptError("truncated PUSHDATA2")
                     data, pc = script[pc + 2:pc + 2 + n], pc + 2 + n
+                else:
+                    if pc + 4 > len(script):
+                        raise ScriptError("truncated PUSHDATA4")
+                    n = int.from_bytes(script[pc:pc + 4], "little")
+                    if pc + 4 + n > len(script):
+                        raise ScriptError("truncated PUSHDATA4")
+                    data, pc = script[pc + 4:pc + 4 + n], pc + 4 + n
                 if exec_ok():
+                    if self.mode == "c0":
+                        check_minimal_push(op, data)
                     pushv(data)
                 continue
             if 0x51 <= op <= 0x60:
@@ -571,18 +648,18 @@ class Interp:
             elif name == "OP_PICK":
                 nb = pop()
                 n = self.n_dec(nb)
-                self.charge(wordspan(len(nb)) * 2)
-                if n >= len(st):
+                if n < 0 or n >= len(st):
                     raise ScriptError("PICK out of range")
+                self.charge(wordspan(len(nb)) * 2)
                 a = top(n)
                 self.charge(len(a) * 3)
                 pushv(a)
             elif name == "OP_ROLL":
                 nb = pop()
                 n = self.n_dec(nb)
-                self.charge(wordspan(len(nb)) * 2 + 48 * n)
-                if n >= len(st):
+                if n < 0 or n >= len(st):
                     raise ScriptError("ROLL out of range")
+                self.charge(wordspan(len(nb)) * 2 + 48 * n)
                 a = st.pop(-1 - n)
                 pushv(a)
             elif name == "OP_ROT":
@@ -678,11 +755,22 @@ class Interp:
                 pushv(hashlib.sha256(a).digest())
             elif name in ("OP_CHECKSIG", "OP_CHECKSIGVERIFY"):
                 pk, sig = pop(), pop()
+                if len(pk) == 0:
+                    raise ScriptError("CHECKSIG empty key")
                 ok = True
                 if sig != b"":
                     self.charge(SIGCHECK_COST); self.sigchecks += 1
-                    if len(pk) == 32 and not schnorr_verify(self.ctx.sighash(), pk, sig):
-                        raise ScriptError("CHECKSIG failed")
+                    if len(pk) == 32:
+                        if len(sig) == 64:
+                            ht, raw_sig = 0x00, sig
+                        elif len(sig) == 65:
+                            ht, raw_sig = sig[64], sig[:64]
+                            if ht not in (0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
+                                raise ScriptError("CHECKSIG invalid sighash type")
+                        else:
+                            raise ScriptError("CHECKSIG invalid sig length")
+                        if not schnorr_verify(self.ctx.sighash(ht), pk, raw_sig):
+                            raise ScriptError("CHECKSIG failed")
                 else:
                     ok = False
                 if name == "OP_CHECKSIG":
@@ -781,6 +869,8 @@ class Interp:
                 pushv(Q[0].to_bytes(32, "big"))
             elif name == "OP_DOWNSHIFT":
                 bits, a = popn(), pop()
+                if bits < 0:
+                    raise ScriptError("DOWNSHIFT negative")
                 self.charge(wordspan(1) * 2 + max(len(a) - bits // 8, 0) * 3)
                 v = int.from_bytes(a, "little") >> bits
                 n_out = max(len(a) - bits // 8, 0)
@@ -836,7 +926,7 @@ class Interp:
             inputs = [ctx.input_index]
         elif isel == TXSELECT_INPUTSELECT_SINGLE:
             i = popn()
-            if i >= len(ctx.inputs):
+            if i < 0 or i >= len(ctx.inputs):
                 raise ScriptError("OP_TX input out of range")
             inputs = [i]
         elif isel == 0:
@@ -848,7 +938,7 @@ class Interp:
             outputs = [ctx.input_index]
         elif osel == TXSELECT_OUTPUTSELECT_SINGLE:
             i = popn()
-            if i >= len(ctx.outputs):
+            if i < 0 or i >= len(ctx.outputs):
                 raise ScriptError("OP_TX output out of range")
             outputs = [i]
         elif osel == 0:
@@ -968,7 +1058,9 @@ class Interp:
             P = lt.lift_x(int.from_bytes(naked, "big"))
             if P is None:
                 raise ScriptError("CCV: naked key has no curve point")
-            Q = lt.point_add(P, lt.point_mul(lt.G, t))
+            Q = lt.point_add(P, lt.point_mul(lt.G, t)) if t else P
+            if Q is None:
+                raise ScriptError("CCV: data-tweaked key is infinity")
             internal_key = lt.xonly(Q)
         else:
             internal_key = naked
@@ -976,10 +1068,14 @@ class Interp:
         # TapTweak (tagged, BIP-341) unless the taptree operand is empty.
         if taptree != b"":
             t2 = int.from_bytes(lt.tagged_hash("TapTweak", internal_key + taptree), "big")
+            if t2 >= lt.N:
+                raise ScriptError("CCV: taptweak >= n")
             P2 = lt.lift_x(int.from_bytes(internal_key, "big"))
             if P2 is None:
                 raise ScriptError("CCV: internal key has no curve point")
-            Q2 = lt.point_add(P2, lt.point_mul(lt.G, t2))
+            Q2 = lt.point_add(P2, lt.point_mul(lt.G, t2)) if t2 else P2
+            if Q2 is None:
+                raise ScriptError("CCV: final key is infinity")
             final_key = lt.xonly(Q2)
         else:
             final_key = internal_key

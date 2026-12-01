@@ -664,7 +664,32 @@ def test_two_trees(depth, profile):
     except ScriptError as e:
         check(False, f"two trees: first EXIT_1: {str(e)[:70]}")
     expect_fail(lambda: run_input(ctx, "EXIT_1", ewit, 1),
-                "two trees: one payout output cannot be deducted by both copies")
+                "two trees: second input EXIT_1 rejected (input_index == 0 enforced)")
+
+    # (3) Single-tree spend placed at vin[1] behind a fee input at vin[0]:
+    # 7.1 rule 1 requires the tree UTXO to be input 0.
+    ctx_vin1 = TxContext([(5_000, P2WPKH), tree_in],
+                         [(r2[1], w.spk(r2)), (bob.amount, lt.p2tr_spk(bob.exit_key))],
+                         input_index=1, internal_key=lt.ccv_internal_key(root[0]), taptree_root=w.m)
+    expect_fail(lambda: w.run("EXIT_1", ewit(ctx_vin1), ctx_vin1),
+                "CCV EXIT_1 at vin[1] rejected by prologue input_index == 0 check")
+
+    # (4) JOIN_0 overlap across two tree inputs: vin[0] and vin[1] both try to
+    # transition to r_join (adding `carol` whose amount <= root[1]) without
+    # funding carol's amount, relying on the two inputs' combined value >= ns.
+    carol = mk_leaf("carol", 40_000)
+    s_c = w.slot(carol, 2)
+    jpath = w.tree.path(s_c)
+    t_j = w.clone(); t_j.leaves[s_c] = carol; r_j = t_j.root()
+    ctx_j = mkctx([(r_j[1], w.spk(r_j)), (root[1] * 2 - r_j[1], P2WPKH)], (1_000, P2WPKH))
+
+    def jwit(c):
+        mid = [carol.serialize()] if profile == "S" else [carol.hash(), lt.le64(carol.amount)]
+        return w.path_witness(jpath) + mid + [schnorr_sign(c.sighash(), w.op_sk)]
+    run_input(ctx_j, "JOIN_0", jwit, 0)
+    check(True, "two trees: vin[0] JOIN_0 passes on its own")
+    expect_fail(lambda: run_input(ctx_j, "JOIN_0", jwit, 1),
+                "two trees: vin[1] JOIN_0 overlap rejected by input_index == 0 check")
 
 
 # ------------------------------------------- tree-creation variants --
@@ -2578,7 +2603,8 @@ def test_credit_topup_ccv(depth, numeric="c2"):
     c0 = numeric == "c0"
     tag = f"{numeric}: credit leaf D={depth}"
     opts = C.CCVTreeOptions(pubkey_x(sk("operator")), numeric, "D", TREE_ID, join_heights=(0, 2),
-                            exit_ks=(1, 2), update_x=True, claim_x=True, rewrite_heights=(2,), rewrite_x=True)
+                            exit_ks=(1, 2), update_x=True, claim=False, claim_x=True,
+                            rewrite_heights=(2,), rewrite_x=True)
     if c0:
         w = WorldC0(depth, "D")
         allowed, mode, lv = C0_OPCODES | CSFS_OPS, "c0", 0xc0
@@ -2588,7 +2614,8 @@ def test_credit_topup_ccv(depth, numeric="c2"):
     w.scripts = opts.at_depth(depth)
     check("REWRITE_X_2" in w.scripts and "CLAIM_X" in w.scripts and "UPDATE_X" in w.scripts and "CLAIM" not in w.scripts,
           f"{tag}: the option set carries UPDATE^x, CLAIM^x and REWRITE_2^x and no plain CLAIM")
-    del w.scripts["REWRITE_2"]                    # a tree with CLAIM^x carries REWRITE_h^x in its place (7.9 rule 7)
+    check("REWRITE_2" not in w.scripts,
+          f"{tag}: rewrite_x=True emits REWRITE_X_2 in place of plain REWRITE_2 (7.9 rule 7)")
     for nm, toks in w.scripts.items():
         bad = {t for t in toks if isinstance(t, str)} - allowed
         check(not bad, f"{tag}: {nm} opcodes outside the CCV set: {sorted(bad)}")
@@ -2877,14 +2904,14 @@ class PendingWorldCCV:
     UPDATE^x and the reclaim-form rewrite at heights 1 and 2 (REWRITE_R_h
     and REWRITE_XR_h), compiled through CCVTreeOptions."""
 
-    def __init__(self, depth, numeric="c2", rewrite_heights=(1, 2)):
+    def __init__(self, depth, numeric="c2", rewrite_heights=(1, 2), rewrite_x=True):
         self.depth, self.numeric, self.c0 = depth, numeric, numeric == "c0"
         self.mode, lv = ("c0", 0xc0) if self.c0 else ("c2", 0xc2)
         self.w = WorldC0(depth, "D") if self.c0 else World(depth, "D")
         self.rk = pubkey_x(RECLAIM_SK)
         self.opts = C.CCVTreeOptions(self.w.op_pk, numeric, "D", TREE_ID, exit_ks=(1,), update_x=True,
-                                     claim_x=True, rewrite_heights=rewrite_heights, rewrite_x=True,
-                                     reclaim_key=self.rk, claim_m=True, claim_hm=True)
+                                     claim=False, claim_x=True, rewrite_heights=rewrite_heights,
+                                     rewrite_x=rewrite_x, reclaim_key=self.rk, claim_m=True, claim_hm=True)
         scripts = self.opts.at_depth(depth)
         allowed = (C0_OPCODES if self.c0 else ALLOWED) | CSFS_OPS
         for name, toks in scripts.items():
@@ -3291,10 +3318,8 @@ def test_pending_rewrite_ccv(depth, numeric="c2", verbose=True):
     other than empty or 0x01; under 0xC0 an R1 block with another
     evict_after number fails, and so does a marker on the right of a
     recorded transfer."""
-    pw = PendingWorldCCV(depth, numeric)
     tag = f"{numeric} D={depth}"
     T = 700_000
-    P, L = pw.pending(20_000, T), pw.landing(10_000)
 
     def ok(fn, msg):
         try:
@@ -3305,7 +3330,12 @@ def test_pending_rewrite_ccv(depth, numeric="c2", verbose=True):
 
     def run(*a, **k):
         return _pending_rewrite_ccv(pw, *a, **k)
-    for name in ("REWRITE_R_1", "REWRITE_XR_1"):
+    for name, rx in (("REWRITE_R_1", False), ("REWRITE_XR_1", True)):
+        pw = PendingWorldCCV(depth, numeric, rewrite_x=rx)
+        other_name = "REWRITE_R_1" if rx else "REWRITE_XR_1"
+        check(name in pw.w.compiled and other_name not in pw.w.compiled and "CLAIM" not in pw.w.compiled,
+              f"{tag} PendingWorldCCV(rewrite_x={rx}) carries {name} alone and no plain CLAIM")
+        P, L = pw.pending(20_000, T), pw.landing(10_000)
         t = f"{tag} {name}"
         settle = {0: P.with_amount_seq(13_000, 0), 1: L.with_amount_seq(17_000, 0)}
         ok(lambda: run(name, 2, 1, {0: P, 1: L}, settle), f"{t} R3 transfer P -> L, operator only, before the deadline")
@@ -3458,6 +3488,147 @@ def test_pending_rewrite_cohort_ccv(depth, height, numeric="c2", reclaim=False, 
     return size, wsize, len(wit)
 
 
+def test_covenant_hardening_ccv():
+    """Regression checks for CCV and CCV0:
+      * input_index == 0 enforced across CCV and CCV0 (single-tree vin[1],
+        two-tree REWRITE_1 rule 3 overlap, and detached sibling cohort re-merge);
+      * NONNEG on seq_num in CCV0 carve_source (129 -> 0 and 130 -> 129 rejected,
+        honest 129 -> 130 accepted);
+      * CCVTreeOptions rewrite_x replacement and height >= 1 cohort bounds;
+      * MINUS1 encoded as OP_1NEGATE (0x4f) in c0 and 0x01 0x81 in c2, with
+        CheckMinimalPush enforced in c0;
+      * op_ccv raising ScriptError on point-at-infinity and t2 >= N."""
+    # (1) CCV & CCV0 vin[1] rejection, REWRITE_1 rule 3 overlap, and detached-cohort merge.
+    for numeric in ("c2", "c0"):
+        c0 = numeric == "c0"
+        mode, lv = ("c0", 0xc0) if c0 else ("c2", 0xc2)
+        op_pk = pubkey_x(sk("operator"))
+        opts = C.CCVTreeOptions(op_pk, numeric, "D", TREE_ID, join_heights=(0,), exit_ks=(1,),
+                                claim=True, split=True, evict_heights=(1,), rewrite_heights=(1,),
+                                detach_heights=(2,))
+        w = WorldC0(4, "D") if c0 else World(4, "D")
+        w.scripts = opts.at_depth(4)
+        w.compiled = {k: assemble(v, mode=mode) for k, v in w.scripts.items()}
+        w.m = opts.taptree_root(4)
+
+        # Prologue check: every script in the option set starts with <SEL_CURR_INPUT> OP_TX OP_0 OP_NUMEQUALVERIFY.
+        want_prologue = C.prologue_ccv()
+        for nm, toks in w.scripts.items():
+            check(toks[:len(want_prologue)] == want_prologue,
+                  f"{numeric}: {nm} starts with prologue_ccv()")
+
+        # REWRITE_1 rule 3 top-up overlap across two inputs at vin[0] and vin[1].
+        alice = mk_leaf("alice", 50_000)
+        alice_top = alice.with_amount_seq(70_000, 0)
+        w.tree.leaves = {0: alice}
+        rt = w.tree.root()
+        t_after = w.clone(); t_after.leaves[0] = alice_top; r_after = t_after.root()
+        tree_in = (rt[1], w.spk(rt))
+        ctx_rw = TxContext([tree_in, tree_in, (1_000, P2WPKH)],
+                           [(r_after[1], w.spk(r_after)), (rt[1] * 2 - r_after[1], P2WPKH)],
+                           internal_key=lt.ccv_internal_key(rt[0]), taptree_root=w.m)
+
+        def rw_wit(c):
+            if c0:
+                body = M.w_rewrite(w.tree, 4, 1, 0, {0: alice_top, 1: None}, {})
+            else:
+                body = (w.path_witness(w.tree.path(0, height=1), 1) +
+                        _rewrite_blocks_c2({0: alice, 1: None}, {0: alice_top, 1: None}, {}, 2))
+            return [b""] + body + [schnorr_sign(c.sighash(), w.op_sk)]
+
+        ctx_rw.input_index = 0
+        w.run("REWRITE_1", rw_wit(ctx_rw), ctx_rw)
+        check(True, f"{numeric}: vin[0] REWRITE_1 top-up passes")
+        ctx_rw.input_index = 1
+        expect_fail(lambda c=ctx_rw: w.run("REWRITE_1", rw_wit(c), c),
+                    f"{numeric}: vin[1] REWRITE_1 rule 3 overlap rejected")
+
+        # Detached cohort re-merge: child tree of depth 2 at vin[1] cannot spend alongside parent at vin[0].
+        w_child = WorldC0(2, "D") if c0 else World(2, "D")
+        w_child.scripts = opts.at_depth(2)
+        w_child.compiled = {k: assemble(v, mode=mode) for k, v in w_child.scripts.items()}
+        w_child.m = opts.taptree_root(2)
+        bob = mk_leaf("bob", 30_000)
+        w_child.tree.leaves = {0: bob}
+        rc = w_child.tree.root()
+        ctx_merge = TxContext([tree_in, (rc[1], w_child.spk(rc)), (1_000, P2WPKH)],
+                              [(r_after[1], w.spk(r_after))],
+                              input_index=1, internal_key=lt.ccv_internal_key(rc[0]), taptree_root=w_child.m)
+        if c0:
+            cwit = (list(M.pad(0)) + list(M.pad(rc[1])) +
+                    M.w_levels(w_child.tree.path(0), bob.node(), lt.EMPTY_NODE, False) +
+                    M.w_leaf_exit(bob) + [schnorr_sign(ctx_merge.sighash(), sk("bob-owner")), b""])
+        else:
+            cwit = w_child.path_witness(w_child.tree.path(0)) + [bob.serialize(),
+                                                                 schnorr_sign(ctx_merge.sighash(), sk("bob-owner")), b""]
+        expect_fail(lambda wch=w_child, cw=cwit, cm=ctx_merge: wch.run("EXIT_1", cw, cm),
+                    f"{numeric}: detached child tree at vin[1] rejected")
+
+    # (2) CCV0 NONNEG on seq_num in carve_source (129 -> 130 ok; 129 -> 0 and 130 -> 129 fail).
+    wc0 = WorldC0(4, "D")
+    wc0.compiled = dict(wc0.compiled)
+    wc0.compiled["CLAIM"] = assemble(C._claim_script_ccv0(4, TREE_ID, False), mode="c0")
+    wc0.compiled["SPLIT"] = assemble(C._split_script_ccv0(4, False), mode="c0")
+    wc0.m = lt.taptree_root([lt.tapleaf_hash(c, 0xc0) for c in wc0.compiled.values()])
+    src129 = lt.Leaf(50_000, pubkey_x(sk("src-exit")), pubkey_x(sk("src-owner")), wc0.op_pk, 800_000, 1, 129)
+    claim = carve_of(src129, "holder", 10_000)
+    wc0.tree.leaves = {0: src129, 7: mk_leaf("operator", 100_000)}
+    rt = wc0.tree.root()
+    src130 = src129.with_amount_seq(40_000, 130)
+    t_ok = wc0.clone(); t_ok.leaves[0] = src130
+    cpath = t_ok.path(3); t_ok.leaves[3] = claim; r_ok = t_ok.root()
+    spath = wc0.tree.path(0)
+    ctx_ok = wc0.ctx([(r_ok[1], wc0.spk(r_ok))], (600, P2WPKH))
+    body_ok = (list(M.pad(r_ok[1])) + M.w_levels(cpath, lt.EMPTY_NODE, claim.node(), False) +
+               wc0.pads_for(rt[1]) + M.w_levels(spath, src129.node(), src130.node(), False) +
+               M.w_leaf(src129) + M.w_leaf(claim) + M.w_carve_extras(src129, claim))
+    wc0.run("CLAIM", body_ok + [schnorr_sign(lt.voucher_msg(TREE_ID, src129, claim), sk("src-owner"))], ctx_ok)
+    check(True, "CCV0: honest CLAIM at seq=129 -> 130 succeeds")
+    ctx_ok.ccv_reset()
+    wc0.run("SPLIT", body_ok + [schnorr_sign(ctx_ok.sighash(), sk("src-owner"))], ctx_ok)
+    check(True, "CCV0: honest SPLIT at seq=129 -> 130 succeeds")
+    for old_seq, neg_seq_num, forged_new_seq in ((129, b"\x81", 0), (130, b"\x82", 129)):
+        src_b = lt.Leaf(50_000, pubkey_x(sk("src-exit")), pubkey_x(sk("src-owner")), wc0.op_pk, 800_000, 1, old_seq)
+        wc0.tree.leaves = {0: src_b, 7: mk_leaf("operator", 100_000)}
+        rtb = wc0.tree.root()
+        forged_src2 = src_b.with_amount_seq(40_000, forged_new_seq)
+        tb = wc0.clone(); tb.leaves[0] = forged_src2
+        cp = tb.path(3); tb.leaves[3] = claim; rb = tb.root()
+        sp = wc0.tree.path(0)
+        z_new, w_new = (bytes(4), b"") if forged_new_seq == 0 else (bytes(3), bytes(1))
+        forged_extras = ([neg_seq_num, bytes(3), bytes(1), z_new, w_new] +
+                         list(M.pad(40_000)) + [M.scriptnum(src_b.evict_after), *M.pad(src_b.evict_after),
+                                                M.scriptnum(claim.evict_after), *M.pad(claim.evict_after)])
+        body_b = (list(M.pad(rb[1])) + M.w_levels(cp, lt.EMPTY_NODE, claim.node(), False) +
+                  wc0.pads_for(rtb[1]) + M.w_levels(sp, src_b.node(), forged_src2.node(), False) +
+                  M.w_leaf(src_b) + M.w_leaf(claim) + forged_extras)
+        ctx_c = wc0.ctx([(rb[1], wc0.spk(rb))], (600, P2WPKH))
+        expect_fail(lambda b=body_b, s=src_b, c=ctx_c: wc0.run(
+            "CLAIM", b + [schnorr_sign(lt.voucher_msg(TREE_ID, s, claim), sk("src-owner"))], c),
+            f"CCV0: CLAIM rejects negative seq_num ({old_seq} -> {forged_new_seq})")
+        ctx_s = wc0.ctx([(rb[1], wc0.spk(rb))], (600, P2WPKH))
+        expect_fail(lambda b=body_b, c=ctx_s: wc0.run(
+            "SPLIT", b + [schnorr_sign(c.sighash(), sk("src-owner"))], c),
+            f"CCV0: SPLIT rejects negative seq_num ({old_seq} -> {forged_new_seq})")
+
+    # (3) MINUS1 MinimalData (OP_1NEGATE in c0, 0x01 0x81 in c2) and op_ccv infinity / t2 >= N guards.
+    check(assemble([C.MINUS1], "c0") == b"\x4f", "assemble([MINUS1], 'c0') emits OP_1NEGATE (0x4f)")
+    check(assemble([C.MINUS1], "c2") == b"\x01\x81", "assemble([MINUS1], 'c2') emits 0x01 0x81")
+    Interp(None, mode="c0").run(b"\x4f\x75\x51", [])   # OP_1NEGATE OP_DROP OP_1
+    check(True, "c0 Interp accepts OP_1NEGATE")
+    expect_fail(lambda: Interp(None, mode="c0").run(b"\x01\x81\x75\x51", []),
+                "c0 Interp rejects non-minimal 0x01 0x81")
+    expect_fail(lambda: Interp(None, mode="c2").run(b"\x4f", []),
+                "c2 Interp rejects OP_1NEGATE (OP_SUCCESS in 0xC2)")
+
+    # op_ccv point-at-infinity (pk = 0, tweak = 0 -> Q is None) raises ScriptError, not TypeError.
+    ccv_inf_prog = assemble([bytes(32), "OP_0", bytes(32), "OP_0", "OP_CHECKCONTRACTVERIFY", "OP_1"], "c2")
+    ccv_dummy = TxContext([(1_000, lt.p2tr_spk(pubkey_x(sk("k"))))], [(1_000, P2WPKH)],
+                          internal_key=pubkey_x(sk("k")), taptree_root=bytes(32))
+    expect_fail(lambda: Interp(ccv_dummy, mode="c2").run(ccv_inf_prog, []),
+                "op_ccv raises ScriptError when tweaked key is point at infinity")
+
+
 def main():
     global FAILS, CHECKS
     print("CCV tier (BIP-443 OP_CHECKCONTRACTVERIFY)")
@@ -3568,7 +3739,8 @@ def main():
         print(f"  D ({numeric}) CLAIM^m, CLAIM^hm, RECLAIM_1, REWRITE_R_h, REWRITE_XR_h: {CHECKS - before} checks")
     before = CHECKS
     test_audit_negatives_ccv(8)
-    print(f"  D/8 audit negatives (c2, c0): {CHECKS - before} checks")
+    test_covenant_hardening_ccv()
+    print(f"  D/8 audit negatives + hardening (c2, c0): {CHECKS - before} checks")
     print(f"\n{CHECKS} checks, {FAILS} failures")
     return 1 if FAILS else 0
 

@@ -1,6 +1,7 @@
-# EVICT_SUBTREE_2 (CCV tier, dense, D=4): 1284 bytes
+# EVICT_SUBTREE_2 (CCV tier, dense, D=4): 1290 bytes
 # macros in CAPITALS are defined in MACROS_CCV.txt; raw opcodes are wrapped and indented
 
+PROLOGUE_CCV
 <OPERATOR_KEY> OP_CHECKSIGVERIFY OP_1 OP_TOALTSTACK <TAG_NODE> OP_1 OP_ROLL
 LEAF_STEP
 OP_3 OP_ROLL

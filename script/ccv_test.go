@@ -302,26 +302,55 @@ func TestCCVRewrite(t *testing.T) {
 	midCheckScript(t, g, "CCV0/D/D4/REWRITE_X_2", CCV0RewriteScript(4, 2, key, true))
 	for _, c0 := range []bool{false, true} {
 		opts := CCVReferenceOptions(key, c0)
-		opts.Split, opts.RewriteHeights, opts.RewriteX = true, []int{2, 3}, true
-		opts.DetachHeights = []int{3}
+		opts.EvictHeights = []int{0, 1, 2}
+		opts.Split, opts.RewriteHeights, opts.RewriteX = true, []int{0, 2, 3}, true
+		opts.DetachHeights = []int{0, 3}
 		var names []string
 		for _, s := range opts.Scripts(4) {
 			names = append(names, s.Name)
 		}
 		want := "EXIT_1 JOIN_0 JOINK_2 UPDATE EVICT_SUBTREE_1 EVICT_SUBTREE_2 SPLIT " +
-			"REWRITE_2 REWRITE_X_2 REWRITE_3 REWRITE_X_3 DETACH_3"
+			"REWRITE_X_2 REWRITE_X_3 DETACH_3"
 		if got := joinNames(names); got != want {
 			t.Errorf("c0=%v: Scripts(4) = %q, want %q", c0, got, want)
 		}
-		// The detached child at depth 2 keeps REWRITE_2 and drops REWRITE_3.
+		// The detached child at depth 2 keeps REWRITE_X_2 and drops REWRITE_X_3.
 		names = names[:0]
 		for _, s := range opts.Scripts(2) {
 			names = append(names, s.Name)
 		}
-		want = "EXIT_1 JOIN_0 JOINK_2 UPDATE EVICT_SUBTREE_1 EVICT_SUBTREE_2 SPLIT REWRITE_2 REWRITE_X_2"
+		want = "EXIT_1 JOIN_0 JOINK_2 UPDATE EVICT_SUBTREE_1 EVICT_SUBTREE_2 SPLIT REWRITE_X_2"
 		if got := joinNames(names); got != want {
 			t.Errorf("c0=%v: Scripts(2) = %q, want %q", c0, got, want)
 		}
+		// Without RewriteX, plain REWRITE_h is emitted instead.
+		opts.RewriteX = false
+		names = names[:0]
+		for _, s := range opts.Scripts(4) {
+			names = append(names, s.Name)
+		}
+		wantPlain := "EXIT_1 JOIN_0 JOINK_2 UPDATE EVICT_SUBTREE_1 EVICT_SUBTREE_2 SPLIT " +
+			"REWRITE_2 REWRITE_3 DETACH_3"
+		if got := joinNames(names); got != wantPlain {
+			t.Errorf("c0=%v: plain Scripts(4) = %q, want %q", c0, got, wantPlain)
+		}
+	}
+	for _, fn := range []func(){
+		func() { CCVEvictSubtreeScript(4, 0, key) },
+		func() { CCV0EvictSubtreeScript(4, 0, key) },
+		func() { CCVRewriteScript(4, 0, key, false) },
+		func() { CCV0RewriteScript(4, 0, key, false) },
+		func() { CCVDetachScript(4, 0, key, [32]byte{}) },
+		func() { CCV0DetachScript(4, 0, key, [32]byte{}) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("expected panic for height=0 CCV cohort script")
+				}
+			}()
+			fn()
+		}()
 	}
 	set := CCVAllScripts(4, key, false, []int{0, 2}, []int{1, 2}, []int{2}, []int{1, 2})
 	if _, ok := set["REWRITE_2"]; ok {
@@ -476,13 +505,13 @@ func TestCCVPendingReceive(t *testing.T) {
 	for _, c0 := range []bool{false, true} {
 		opts := CCVReferenceOptions(key, c0)
 		opts.TreeID, opts.ReclaimKey, opts.ClaimM, opts.ClaimHM = treeID, &rk, true, true
-		opts.RewriteHeights, opts.RewriteX = []int{2}, true
+		opts.RewriteHeights, opts.RewriteX = []int{0, 2}, true
 		var names []string
 		for _, s := range opts.Scripts(4) {
 			names = append(names, s.Name)
 		}
 		want := "EXIT_1 JOIN_0 JOINK_2 UPDATE EVICT_SUBTREE_1 EVICT_SUBTREE_2 RECLAIM_1 " +
-			"CLAIM_M CLAIM_HM REWRITE_R_2 REWRITE_XR_2"
+			"CLAIM_M CLAIM_HM REWRITE_XR_2"
 		if got := joinNames(names); got != want {
 			t.Errorf("c0=%v: Scripts(4) = %q, want %q", c0, got, want)
 		}
@@ -496,6 +525,17 @@ func TestCCVPendingReceive(t *testing.T) {
 			} else {
 				ccvCheckC2(t, g, name+s.Name, s.Tokens)
 			}
+		}
+		opts.RewriteX = false
+		sPlain := opts.Scripts(4)
+		last := sPlain[len(sPlain)-1]
+		if last.Name != "REWRITE_R_2" {
+			t.Errorf("c0=%v: RewriteX=false last script = %q, want REWRITE_R_2", c0, last.Name)
+		}
+		if c0 {
+			midCheckScript(t, g, name+last.Name, last.Tokens)
+		} else {
+			ccvCheckC2(t, g, name+last.Name, last.Tokens)
 		}
 	}
 }
