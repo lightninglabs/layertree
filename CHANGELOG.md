@@ -117,7 +117,9 @@ Decisions up to 0.15.2 are in `design/status.md`.
   as a version. A write that lowers a source and keeps its body cannot
   have replacement vouchers, so a write that needs them has to change the
   body (9.5). `SignReplacementVoucher` refuses both with `ErrAmbiguous`,
-  as long as the transaction was built with the ledger set. A 7.9 rule 8
+  as long as the transactions were built with the ledger set, and before
+  the voucher is signed. **It cannot refuse a level computed from a
+  decrease that keeps the body and has not been built.** A 7.9 rule 8
   transfer is not affected. Once the decrease is final, the operator can
   sign over the body with `SignPaymentVoucher`.
 - **Early eviction and reclaim under `0xC0`.** With `evict_after` at 128,

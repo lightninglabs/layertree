@@ -234,8 +234,10 @@ func (l *FloorLedger) SignPaymentVoucher(ownerKey *btcec.PrivateKey,
 // since the voucher could be redeemed at the old amount. Such a write has to
 // change the body instead. SignReplacementVoucher returns ErrAmbiguous for a
 // body that a write has lowered, or that has been built in more than one
-// version. SignPaymentVoucher does not, as nothing else that was recorded
-// can confirm once the quiet period is over.
+// version. It cannot tell if floor was computed from a decrease that has not
+// been built. SignPaymentVoucher does not need this check, as no other
+// version can confirm once the quiet period is over, if writes are signed
+// only over a final state (spec 9.5).
 //
 // It is the source owner's merge voucher for CLAIM^m (spec
 // 7.5.4), or for CLAIM^hm with a payment hash: a BIP-340 signature over

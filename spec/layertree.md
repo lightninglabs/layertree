@@ -3166,12 +3166,18 @@ The ledger enforces this when a write or a carve is built. It records the
 first version that creates or moves each body. It marks the body if
 another version is built, or a write that lowers the body's amount where
 it stands. It refuses a replacement voucher over a marked body, and by
-rule 1 it refuses another version once a voucher is recorded. A voucher
-for a new payment needs no such check, since after the quiet period no
-other version can confirm. If a write is rebuilt over another output or
-with another root before its replacement vouchers are signed, for example
-because a member drops out of a batch, the source needs another body, for
-example the next `seq` that rule 5 allows.
+rule 1 it refuses another version once a voucher is recorded. It cannot
+check a level, so it does not stop the operator from computing one from a
+decrease that keeps the body and has not been built. A voucher for a new
+payment needs no such check, since no other version can confirm after the
+quiet period. For a `SPLIT`, which the quiet period does not record, that
+also relies on signing writes only over a final state. Otherwise an
+unconfirmed chain of writes and `SPLIT`s signed in advance could still
+remove the body and create it again at another amount. If a write is
+rebuilt over another output or with another root before its replacement
+vouchers are signed, for example because a member drops out of a batch,
+the source needs another body, for example the next `seq` that rule 5
+allows.
 
 **Quiet period.** A level is right for one amount of one body, and a
 co-signed write that changes the source may confirm late, lose to another
@@ -3220,7 +3226,7 @@ as in the code, but it is if the quiet period starts when the operator
 signs. It stays because the record can enforce it without the chain.
 Signing writes only over a final state is not needed there either, now
 that each new body has one version. It stays because the model covers only
-one source and no other leaves.
+one source, with no other leaves or carves, and a `SPLIT` can need it.
 
 The operator MUST make each record durable before it releases the
 signature, and MUST NOT remove one, including on a reorganisation. The

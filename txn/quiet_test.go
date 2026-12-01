@@ -600,6 +600,10 @@ func TestTransferStartsNoQuietPeriod(t *testing.T) {
 		if len(store.writes) != 0 {
 			t.Fatalf("%v: a transfer started a quiet period", tier)
 		}
+		source := floorKey(w.treeID(), st.Tree.Leaves[2])
+		if st.Ledger.records[source].Ambiguous {
+			t.Fatalf("%v: a transfer made its source ambiguous", tier)
+		}
 		pos := Source{w.treeID(), st.Tree.Leaves[2], st.OutPoint}
 		_, err = st.Ledger.SignPaymentVoucher(signer, pos, 13_000, nil)
 		if err != nil {
