@@ -53,7 +53,7 @@ func pendingOptions(c caseSpec, opKey, treeID [32]byte) Options {
 			OperatorKey: opKey, TreeID: treeID, C0: c.tier == CCV0,
 			Sparse: c.sparse, ExitKs: []int{1}, JoinHeights: []int{0},
 			JoinKs: []int{2}, UpdateX: exitConsent, ClaimX: exitConsent,
-			RewriteHeights: heights, RewriteX: true,
+			RewriteHeights: heights, RewriteX: exitConsent,
 			ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 		}
 	case Mid:
@@ -61,7 +61,7 @@ func pendingOptions(c caseSpec, opKey, treeID [32]byte) Options {
 			OperatorKey: opKey, TreeID: treeID, Sparse: c.sparse,
 			ExitKs: []int{1}, JoinHeights: []int{0}, JoinKs: []int{2},
 			UpdateX: exitConsent, ClaimX: exitConsent,
-			RewriteHeights: heights, RewriteX: true,
+			RewriteHeights: heights, RewriteX: exitConsent,
 			ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 		}
 	}
@@ -69,7 +69,7 @@ func pendingOptions(c caseSpec, opKey, treeID [32]byte) Options {
 		OperatorKey: opKey, TreeID: treeID, Sparse: c.sparse,
 		ExitKs: []int{1}, JoinHeights: []int{0}, JoinKs: []int{2},
 		Exact: true, UpdateX: exitConsent, ClaimX: exitConsent,
-		RewriteHeights: heights, RewriteX: true,
+		RewriteHeights: heights, RewriteX: exitConsent,
 		ReclaimKey: &rk, ClaimM: true, ClaimHM: true,
 	}
 }
