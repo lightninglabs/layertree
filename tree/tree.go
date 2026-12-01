@@ -272,18 +272,20 @@ func (l *Leaf) Position(depth int) uint64 {
 // PosLoMinimal reports whether the leaf's nonce is usable in a 0xC0 sparse
 // tree of the given depth (spec 4.5, tools/layertree_mid.py pos_ok): the
 // first 4 bytes of PosHash must be a minimal positive CScriptNum (top bit
-// clear, last byte non-zero), and, since SPARSE_TEARDOWN compares the
-// D-bit direction accumulator with all 32 bits of pos_lo, pos_lo must be
-// below 2^depth. A non-zero last byte puts pos_lo at 2^24 or above, so the
-// band is 25 <= D <= 31; at D = 31 the two conditions coincide. Outside
-// the band no nonce is usable.
+// clear, and either the fourth byte is non-zero or it is a mandatory 0x00
+// sign-extension byte over bit 7 of the third byte), and, since
+// SPARSE_TEARDOWN compares the D-bit direction accumulator with all 32 bits
+// of pos_lo, pos_lo must be below 2^depth. That puts pos_lo at 2^23 or
+// above, so the band is 24 <= D <= 31; at D = 31 the range check is implied
+// by the sign bit. Outside the band no nonce is usable.
 func (l *Leaf) PosLoMinimal(depth int) bool {
-	if depth < 25 || depth > 31 {
+	if depth < 24 || depth > 31 {
 		return false
 	}
 	h := l.PosHash()
 	posLo := binary.LittleEndian.Uint32(h[:4])
-	return h[3]&0x80 == 0 && h[3] != 0 && posLo < uint32(1)<<uint(depth)
+	return h[3]&0x80 == 0 && (h[3] != 0 || h[2]&0x80 != 0) &&
+		posLo < uint32(1)<<uint(depth)
 }
 
 // VoucherMsg is H_voucher(tree_id || body(source_leaf) || claim_leaf), the
@@ -372,9 +374,35 @@ func (t *Tree) leafNode(pos uint64) Node {
 	return EmptyLeaf
 }
 
+// subtreeBounds returns the inclusive leaf position range [lo, hi] covered
+// by the aligned subtree (height, index), or ok = false when height < 0 or
+// the subtree begins at or past 2^64. Inclusive bounds avoid the 64-bit shift
+// wraparound of (index+1)<<height at height == 64 and at the rightmost
+// subtrees touching 2^64.
+func subtreeBounds(height int, index uint64) (lo, hi uint64, ok bool) {
+	switch {
+	case height < 0:
+		return 0, 0, false
+	case height == 0:
+		return index, index, true
+	case height < 64:
+		if index>>(64-uint(height)) != 0 {
+			return 0, 0, false
+		}
+		lo = index << uint(height)
+		hi = lo | ((uint64(1) << uint(height)) - 1)
+		return lo, hi, true
+	default:
+		if index != 0 {
+			return 0, 0, false
+		}
+		return 0, ^uint64(0), true
+	}
+}
+
 func (t *Tree) hasLeafIn(lo, hi uint64) bool {
 	for p := range t.Leaves {
-		if p >= lo && p < hi {
+		if p >= lo && p <= hi {
 			return true
 		}
 	}
@@ -383,8 +411,11 @@ func (t *Tree) hasLeafIn(lo, hi uint64) bool {
 
 // Subtree returns the node at (height, index).
 func (t *Tree) Subtree(height int, index uint64) Node {
-	lo, hi := index<<uint(height), (index+1)<<uint(height)
-	if !t.hasLeafIn(lo, hi) {
+	if height < 0 {
+		return EmptyLeaf
+	}
+	lo, hi, ok := subtreeBounds(height, index)
+	if !ok || !t.hasLeafIn(lo, hi) {
 		return EmptyNode(height)
 	}
 	if height == 0 {
@@ -402,7 +433,10 @@ func (t *Tree) Root() Node {
 // the root, bottom up (spec 5.5).
 func (t *Tree) Path(pos uint64, height int) []PathStep {
 	var out []PathStep
-	idx := pos >> uint(height)
+	var idx uint64
+	if height >= 0 && height < 64 {
+		idx = pos >> uint(height)
+	}
 	for h := height; h < t.Depth; h++ {
 		out = append(out, PathStep{Dir: idx&1 == 1, Sibling: t.Subtree(h, idx^1)})
 		idx >>= 1
