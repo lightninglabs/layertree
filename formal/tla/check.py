@@ -36,10 +36,10 @@ def chan(no_wrap=True, open_at_zero=True, fresh=True, rotate=True):
 
 
 def floor(invariants=("OperatorSafe", "RecipientSafe"), rule1=True, rule2=True, replace=True, quiet=True,
-          from_final=True, reorgs=0):
+          from_final=True, reorgs=0, version="write", from_build=True):
     return "FloorRule", invariants, {
         "NoRaiseAfterSign": rule1, "NoSignAfterRaise": rule2, "Replace": replace, "Quiet": quiet,
-        "FromFinal": from_final, "Reorgs": reorgs}
+        "QuietFromBuild": quiet and from_build, "Version": f'"{version}"', "FromFinal": from_final, "Reorgs": reorgs}
 
 
 # The state constraint a model is explored under.
@@ -72,17 +72,30 @@ CONFIGS = {
     "source-rotate-recipient": (merge("source", True, "none", "recipient", 2, True), 189),
     "source-rotate-operator": (merge("source", True, "none", "operator", 1, True), "RecipientSafe"),
     # 19: co-signed writes of P that confirm late, compete or are reorged
-    # away (9.5, 9.6.3). Rule 2 of 9.5 is not needed while writes are quiet;
-    # the ledger keeps it because it can enforce it without the chain.
-    "floor": (floor(), 9280),
-    "floor-reorg-1": (floor(reorgs=1), 7646),
-    "floor-reorg-2": (floor(reorgs=2), 7222),
-    "floor-no-rule-2": (floor(rule2=False, reorgs=1), 21172),
+    # away (9.5, 9.6.3).
+    "floor": (floor(), 439952),
+    "floor-reorg-1": (floor(reorgs=1), 526223),
+    "floor-reorg-2": (floor(reorgs=2), 475172),
+    # The operator may wait only from its signature, which is later than the
+    # code does. Rule 2 is not needed if it waits from the build, but is if
+    # it waits from its signature. The ledger can enforce it without the
+    # chain.
+    "floor-quiet-from-signing": (floor(reorgs=1, from_build=False), 526223),
+    "floor-no-rule-2": (floor(rule2=False, reorgs=1), 2263702),
+    "floor-no-rule-2-from-signing": (floor(rule2=False, from_build=False), "OperatorSafe"),
+    # A replacement voucher is right for one version of a write. The amount
+    # alone does not identify it, since a merge may come between versions.
+    "floor-any-version": (floor(version="any"), "OperatorSafe"),
+    "floor-same-amount": (floor(version="amount"), "OperatorSafe"),
     "floor-no-rule-1": (floor(rule1=False), "OperatorSafe"),
     "floor-no-replacement": (floor(replace=False), "RecipientSafe"),
-    "floor-not-quiet-operator": (floor(("OperatorSafe",), quiet=False), "OperatorSafe"),
+    "floor-not-quiet-operator": (floor(("OperatorSafe",), quiet=False, reorgs=1), "OperatorSafe"),
     "floor-not-quiet-recipient": (floor(("RecipientSafe",), quiet=False), "RecipientSafe"),
-    "floor-not-final": (floor(from_final=False, reorgs=1), "OperatorSafe"),
+    # Signing a write over a state that is not final broke this model when
+    # two versions of a write could share a replacement voucher. One version
+    # is enough to stop that. 9.5 keeps the rule, as this model is small.
+    "floor-not-final": (floor(from_final=False, reorgs=1), 785171),
+    "floor-not-final-reorg-2": (floor(from_final=False, reorgs=2), 757359),
     # 30: each rule of Appendix C that keeps chan_id unique. Opening at
     # epoch 0 is not one of them, given the other three.
     "chan": (chan(), 36569),

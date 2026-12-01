@@ -924,10 +924,19 @@ replacement vouchers, which the quiet period exempts. If the operator
 signed two versions of a write that gave one new body 190,000 and 120,000
 sat, a replacement for 50,000 computed from the lower one paid 120,000.
 This worked in the Go builders for all four tiers with merges. The model
-signs a write and its replacement vouchers in one step, so it never
-reaches this. 9.5 now requires that order, and forbids a version that
-gives the body another amount. The ledger refuses to build one after the
-voucher, but nothing stops the operator from signing one built earlier.
+signed a write and its replacement vouchers in one step, so it never
+reached this. The first fix required that order and forbade a version that
+gave the body another amount, which was not enough. A merge can come
+between two versions that give it the same amount. In the same builders
+and the ledger, 150,000 sat was then paid with 100,000 owed. The model now
+builds a write, signs its vouchers and takes each signature in separate
+steps. It finds both attacks, the second without a reorganisation. 9.5 now
+makes a version the output spent and the root it leaves. The ledger
+records it at the build, refuses a replacement voucher over a body with
+two versions, and refuses another version after a voucher
+(`TestReplacementNeedsOneVersion`). With that rule, signing a write over a
+state that is not final no longer breaks the model. Its old counterexample
+was the second attack. 9.5 keeps the rule.
 
 ### F52. The Lean CI step passed when the build failed
 

@@ -288,7 +288,7 @@ GOTOOLCHAIN=local go build ./... && GOTOOLCHAIN=local go test ./... && gofmt -l 
 LAYERTREE_TXN_DUMP=/tmp/txn-dump.json GOTOOLCHAIN=local go test ./txn -run TestTransitionsEndToEnd && python3 tools/replay_txn_dump.py /tmp/txn-dump.json   # every Go-built witness through the simulator (427 cases, 4 of them negatives the script must reject)
 cd formal && lake build
 python3 formal/check_obligations.py   # obligations.json against formal/README.md and the evidence it names
-JAVA=java TLA2TOOLS=~/tools/tla2tools.jar python3 formal/tla/check.py   # 30 TLC configurations (TLC 1.7.4, Java 11 or later)
+JAVA=java TLA2TOOLS=~/tools/tla2tools.jar python3 formal/tla/check.py   # 35 TLC configurations (TLC 1.7.4, Java 11 or later)
 python3 formal/p/check.py             # 22 P cases (P 3.0.4, .NET 8)
 ```
 

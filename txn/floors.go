@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/wire"
 
 	"github.com/roasbeef/layertree/tree"
 )
@@ -39,6 +40,12 @@ var (
 	ErrCarveSigned = errors.New("txn: a carve can produce this body: " +
 		"use another, with a new nonce if a carve voucher creates " +
 		"the leaf (spec 9.5)")
+
+	// ErrWriteRebuilt is returned for a replacement voucher over a body
+	// that has been built in two versions of a write. Its level is right
+	// for only one of them, and either may confirm.
+	ErrWriteRebuilt = errors.New("txn: two versions of a write create " +
+		"this body, so use another (spec 9.5)")
 
 	// ErrLeafReused is returned for a new leaf whose owner key and nonce
 	// another leaf of the same tree has, or a leaf with merge vouchers
@@ -83,8 +90,9 @@ func residualKey(treeID [32]byte, source *tree.Leaf) FloorKey {
 	return floorKey(treeID, &left)
 }
 
-// FloorRecord is what the operator has signed under one body, or under one
-// owner key and nonce. Raised is used only for a body.
+// FloorRecord is what the operator has signed or built under one body, or
+// signed under one owner key and nonce. Raised, Write and Rebuilt are used
+// only for a body.
 type FloorRecord struct {
 	// Floor is set once a merge voucher has been signed.
 	Floor bool
@@ -98,6 +106,31 @@ type FloorRecord struct {
 	// Raised is set once a write that raises the body's amount where it
 	// stands has been approved for signing.
 	Raised bool
+
+	// Write is the first version built of a write that creates the body,
+	// or moves it. It is zero if there is none.
+	Write [32]byte
+
+	// Rebuilt is set once a second version has been built.
+	Rebuilt bool
+}
+
+// writeVersion identifies a version of a write: the tree output it spends
+// and the whole state it leaves. One source's amounts are not enough. The
+// same amount over a different output can follow a merge, and the same
+// output with a different state can keep the old source as well. Fees and
+// other inputs are left out, so they can change without a new version.
+func writeVersion(op wire.OutPoint, next *tree.Tree) [32]byte {
+	root := next.Root()
+	h := sha256.New()
+	h.Write(op.Hash[:])
+	h.Write(tree.Le32(op.Index))
+	h.Write(root.Hash[:])
+	h.Write(tree.Le64(root.Sum))
+
+	var version [32]byte
+	copy(version[:], h.Sum(nil))
+	return version
 }
 
 // FloorStore keeps the records. When Put returns nil the record must survive
@@ -167,8 +200,9 @@ func (l *FloorLedger) SignPaymentVoucher(ownerKey *btcec.PrivateKey,
 	var sig []byte
 	err := l.quiet.pay(src, func() error {
 		var err error
-		sig, err = l.SignReplacementVoucher(
+		sig, err = l.signVoucher(
 			ownerKey, src.TreeID, src.Leaf, floor, paymentHash,
+			false,
 		)
 		return err
 	})
@@ -182,6 +216,10 @@ func (l *FloorLedger) SignPaymentVoucher(ownerKey *btcec.PrivateKey,
 // already released: one that replaces vouchers a write voids, or one the
 // operator redeems itself to settle. It can be signed in a quiet period, so
 // it must never cover a new payment. The quiet period does not check this.
+// Build the write first, compute floor from it, and sign the write last. It
+// returns ErrWriteRebuilt if the source's body has been built in more than
+// one version, since floor is right for only one. SignPaymentVoucher does
+// not, as no other version can confirm once the quiet period is over.
 //
 // It is the source owner's merge voucher for CLAIM^m (spec
 // 7.5.4), or for CLAIM^hm with a payment hash: a BIP-340 signature over
@@ -192,6 +230,17 @@ func (l *FloorLedger) SignPaymentVoucher(ownerKey *btcec.PrivateKey,
 func (l *FloorLedger) SignReplacementVoucher(ownerKey *btcec.PrivateKey,
 	treeID [32]byte, source *tree.Leaf, floor uint64,
 	paymentHash *[32]byte) ([]byte, error) {
+
+	return l.signVoucher(
+		ownerKey, treeID, source, floor, paymentHash, true,
+	)
+}
+
+// signVoucher records and signs a merge voucher. replacement is set unless
+// the quiet period has been checked.
+func (l *FloorLedger) signVoucher(ownerKey *btcec.PrivateKey,
+	treeID [32]byte, source *tree.Leaf, floor uint64,
+	paymentHash *[32]byte, replacement bool) ([]byte, error) {
 
 	if floor >= source.Amount {
 		return nil, fmt.Errorf("txn: the level %d is not below the "+
@@ -205,6 +254,9 @@ func (l *FloorLedger) SignReplacementVoucher(ownerKey *btcec.PrivateKey,
 	record := l.records[key]
 	if record.Raised {
 		return nil, ErrRaiseSigned
+	}
+	if replacement && record.Rebuilt {
+		return nil, ErrWriteRebuilt
 	}
 	idKey := leafKey(treeID, source)
 	id := l.records[idKey]
@@ -284,16 +336,19 @@ func count(treeID [32]byte, t *tree.Tree) map[FloorKey]int {
 // voucher names may only stay where it is, at its amount or less. To replace
 // vouchers, build the write to the new body first, then sign its vouchers,
 // then sign the write, and have the exit key's holder sign it last. Once the
-// new body has a voucher, the write cannot be rebuilt. The ledger does not
-// record the amount of a new body, so the caller must not sign a version
-// built earlier that gives it another amount.
-func (l *FloorLedger) approve(treeID [32]byte, cur, next *tree.Tree) error {
+// new body has a voucher, the write cannot be rebuilt. If it was rebuilt
+// before that, the new body cannot have a replacement voucher. So at most
+// one version exists of a write that has them, whichever came first.
+func (l *FloorLedger) approve(treeID [32]byte, op wire.OutPoint,
+	cur, next *tree.Tree) error {
+
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	// Check every leaf before recording any, so a refused write leaves no
 	// record behind.
-	raised := make(map[FloorKey]FloorRecord)
+	changed := make(map[FloorKey]FloorRecord)
+	version := writeVersion(op, next)
 	had, has := count(treeID, cur), count(treeID, next)
 	for pos, leaf := range next.Leaves {
 		old := cur.Leaves[pos]
@@ -315,12 +370,17 @@ func (l *FloorLedger) approve(treeID [32]byte, cur, next *tree.Tree) error {
 		if has[id] > had[id] && (has[id] > 1 || l.records[id].Floor) {
 			return fmt.Errorf("position %d: %w", pos, ErrLeafReused)
 		}
-		if stays {
+		switch {
+		case stays:
 			record.Raised = true
-			raised[key] = record
+		case record.Write == [32]byte{}:
+			record.Write = version
+		case record.Write != version:
+			record.Rebuilt = true
 		}
+		changed[key] = record
 	}
-	for key, record := range raised {
+	for key, record := range changed {
 		if err := l.put(key, record); err != nil {
 			return err
 		}
@@ -344,7 +404,8 @@ func (st *TreeState) approveWrite(r rules, next *tree.Tree) error {
 	// A refused write must not start a quiet period, so the ledger goes
 	// first. If the record then fails, the write is refused and what is
 	// left in the ledger can only refuse more.
-	if err := st.Ledger.approve(r.treeID, st.Tree, next); err != nil {
+	err := st.Ledger.approve(r.treeID, st.OutPoint, st.Tree, next)
+	if err != nil {
 		return err
 	}
 	return q.record(r.treeID, st.OutPoint, r.changedLeaves(st.Tree, next))

@@ -3141,14 +3141,30 @@ or change the `nonce`. The write needs the owner's signature (and, under
 the old body. Whenever a write that changes a source's body needs
 replacement vouchers, whether it adds value or not, the operator MUST
 compute them from one version of the write, sign them before it signs
-that version, and hand them over before the exit key's holder signs. It
-MUST NOT sign a version that gives the new body another amount. To change
-the amount, it MUST use another body. If it signed two versions, vouchers
-computed from the lower amount could be redeemed after the higher one
-confirms, and pay out the difference. The ledger refuses to build another
-version once a replacement voucher is recorded. It does not stop the
-operator from signing one it built before that, so the operator keeps
-that part of the rule itself.
+that version, and hand them over before the exit key's holder signs. A
+version is the tree output a write spends and the root it leaves. Its fee
+and its other inputs and outputs can change without making another
+version. For each new body, the operator MUST NOT sign both a replacement
+voucher and any version of a write that creates the body other than the
+one the voucher was computed from, in either order. To use another
+version, it MUST use another body.
+
+The same amount is not enough to make two writes one version. If a merge
+confirms between them, the second starts from a smaller source, so the
+same new amount needs a higher level. A voucher computed from the first
+would pay out the difference. The same amount over the same output is not
+enough either: one write can replace the source, and the other can keep it
+and create the new body beside it.
+
+The ledger enforces this when a write is built. It records the first
+version of each write that creates or moves a body, and marks the body if
+another version is built. It refuses a replacement voucher over a marked
+body, and by rule 1 it refuses another version once a voucher is recorded.
+A voucher for a new payment needs no such check, since after the quiet
+period no other version can confirm. If a write is rebuilt over another
+output or with another root before its replacement vouchers are signed,
+for example because a member drops out of a batch, the source needs
+another body, for example the next `seq` that rule 5 allows.
 
 **Quiet period.** A level is right for one amount of one body, and a
 co-signed write that changes the source may confirm late, lose to another
@@ -3183,12 +3199,19 @@ the source as it was before that write. A party that cannot tell MUST NOT
 sign or release.
 
 In `formal/tla/FloorRule.tla`, both parties are safe under these
-rules for one source, at most two outstanding writes and reorganisations
-of up to two blocks. The model starts with the source already final, so
-it does not cover its creation. Removing rule 1, the replacement vouchers, the quiet
-period or the final state breaks the safety of at least one party. Rule 2
-is not needed there while the quiet period holds. It stays because the
-record can enforce it without the chain.
+rules for one source, at most two writes built at a time and
+reorganisations of up to two blocks. The operator builds a write, signs
+its replacement vouchers and signs the write in separate steps, then the
+recipient signs it, and other steps can come between these. The model
+starts with the source already final, so it does not cover its creation.
+Removing rule 1, the replacement vouchers, the quiet period or the rule on
+versions, or comparing versions only by their amounts, breaks the safety
+of at least one party. Rule 2 is not needed there if the operator's quiet
+period starts when it builds a write, as in the code, but it is if the
+quiet period starts when the operator signs. It stays because the record
+can enforce it without the chain. Signing writes only over a final state
+is not needed there either, now that each new body has one version. It
+stays because the model covers only one source and no other leaves.
 
 The operator MUST make each record durable before it releases the
 signature, and MUST NOT remove one, including on a reorganisation. The

@@ -355,7 +355,7 @@ func TestFloorLedgerStore(t *testing.T) {
 	if !errors.Is(err, store.fail) || sig != nil {
 		t.Fatalf("signed without a record: %v", err)
 	}
-	err = ledger.approve(id, at(p), at(up(p)))
+	err = ledger.approve(id, prevOutPoint(0), at(p), at(up(p)))
 	if !errors.Is(err, store.fail) {
 		t.Fatalf("approved without a record: %v", err)
 	}
@@ -379,7 +379,7 @@ func TestFloorLedgerStore(t *testing.T) {
 	}
 
 	// q's raise is in the same refused write as p's, so it leaves nothing.
-	err = ledger.approve(id, at(p, q), at(up(p), up(q)))
+	err = ledger.approve(id, prevOutPoint(0), at(p, q), at(up(p), up(q)))
 	if !errors.Is(err, ErrFloorSigned) {
 		t.Fatalf("mixed write = %v", err)
 	}
@@ -390,7 +390,7 @@ func TestFloorLedgerStore(t *testing.T) {
 	// Another lineage's body is another body.
 	other := id
 	other[0]++
-	if err := ledger.approve(other, at(p), at(up(p))); err != nil {
+	if err := ledger.approve(other, prevOutPoint(0), at(p), at(up(p))); err != nil {
 		t.Fatalf("raise in another lineage: %v", err)
 	}
 }
@@ -797,5 +797,154 @@ func TestCarveNeedsNewPair(t *testing.T) {
 					len(store.records))
 			}
 		})
+	}
+}
+
+// TestReplacementNeedsOneVersion builds two versions of a write that give
+// the new body the same amount, one before a merge and one after it. A level
+// computed from the first pays 50,000 too much after the second confirms.
+// The ledger must refuse the voucher after both are built, and the second
+// build after the voucher, also after a restart.
+func TestReplacementNeedsOneVersion(t *testing.T) {
+	signer := sk("operator-owner")
+	for tier, opts := range mergeOptions(sk("operator")) {
+		// start has two payments of 50,000 released. a.vsig pays the
+		// first. The write keeps P at 200,000 under a new body, so the
+		// right level is 100,000 before that merge and 150,000 after it.
+		start := func(t *testing.T) (*replay, *tree.Leaf) {
+			a := newReplay(t, opts)
+			return a, withAmountSeq(a.p, 200_000, 1)
+		}
+		build := func(a *replay, next *tree.Leaf, fee int64) (*Spend,
+			*tree.Tree, error) {
+
+			return BuildUpdate(a.st, 2, next,
+				&TxOpts{Inputs: a.fee(fee)})
+		}
+
+		t.Run(tier.String()+"/attack", func(t *testing.T) {
+			a, next := start(t)
+			before := a.l.Amount
+			vsig, err := mergeVoucher(a.world, next, 100_000, nil)
+			a.must(err)
+			a.must(a.redeem())
+			s, nt, err := build(a, next, 200_000)
+			a.must(a.confirm(s, nt, err))
+			s, nt, err = BuildMerge(a.st, 2, 3, 100_000, vsig, nil,
+				&TxOpts{Inputs: a.fee(600)})
+			a.must(a.confirm(s, nt, err))
+			if paid := a.st.Tree.Leaves[3].Amount - before; paid != 150_000 {
+				t.Fatalf("paid %d", paid)
+			}
+		})
+
+		t.Run(tier.String()+"/ledger", func(t *testing.T) {
+			a, next := start(t)
+			chain := newTestChain()
+			quiet, _ := newQuiet(t, chain)
+			store := &memFloors{records: make(map[FloorKey]FloorRecord)}
+			restart := func() {
+				var err error
+				a.st.Ledger, err = NewFloorLedger(store, quiet)
+				a.must(err)
+			}
+			voucher := func(leaf *tree.Leaf) error {
+				_, err := a.st.Ledger.SignReplacementVoucher(signer,
+					a.treeID(), leaf, 100_000, nil)
+				return err
+			}
+
+			// Another fee is the same version.
+			restart()
+			_, _, err := build(a, next, 200_000)
+			a.must(err)
+			restart()
+			_, _, err = build(a, next, 210_000)
+			a.must(err)
+			a.must(voucher(next))
+
+			// Version 2 cannot be built once version 1 has a voucher.
+			old := a.st.Tree
+			a.must(a.redeem())
+			restart()
+			_, _, err = build(a, next, 200_000)
+			if !errors.Is(err, ErrFloorSigned) {
+				t.Fatalf("version 2 after the voucher = %v", err)
+			}
+
+			// And version 1 cannot have one once version 2 is built.
+			a.st.Tree = old
+			next = withAmountSeq(a.p, 200_000, 2)
+			_, _, err = build(a, next, 200_000)
+			a.must(err)
+			merged := old.Clone()
+			merged.Leaves[2] = withAmountSeq(a.p, replayFloor, 0)
+			merged.Leaves[3] = withAmountSeq(a.l, 100_000, 0)
+			a.st.Tree, a.st.OutPoint = merged, prevOutPoint(8)
+			restart()
+			_, _, err = build(a, next, 200_000)
+			a.must(err)
+			restart()
+			if err := voucher(next); !errors.Is(err, ErrWriteRebuilt) {
+				t.Fatalf("voucher after two versions = %v", err)
+			}
+
+			// A new payment is fine once only one can be on the chain.
+			src := Source{a.treeID(), next, prevOutPoint(9)}
+			chain.spend(prevOutPoint(0), prevOutPoint(8))
+			chain.spend(prevOutPoint(8), prevOutPoint(9))
+			_, err = a.st.Ledger.SignPaymentVoucher(signer, src,
+				100_000, nil)
+			a.must(err)
+
+			// A body built once is not affected.
+			a.must(voucher(withAmountSeq(a.p, 200_000, 3)))
+		})
+
+		// Each of these differs from the first version in only one way.
+		for name, change := range map[string]func(a *replay,
+			next *tree.Leaf) error{
+
+			"output": func(a *replay, next *tree.Leaf) error {
+				a.st.OutPoint = prevOutPoint(8)
+				_, _, err := build(a, next, 200_000)
+				return err
+			},
+			"output txid": func(a *replay, next *tree.Leaf) error {
+				a.st.OutPoint.Hash[0] ^= 1
+				_, _, err := build(a, next, 200_000)
+				return err
+			},
+			"output index": func(a *replay, next *tree.Leaf) error {
+				a.st.OutPoint.Index++
+				_, _, err := build(a, next, 200_000)
+				return err
+			},
+			"amount": func(a *replay, next *tree.Leaf) error {
+				_, _, err := build(a, withAmountSeq(next, 210_000, 1),
+					210_000)
+				return err
+			},
+			"another leaf": func(a *replay, next *tree.Leaf) error {
+				_, _, err := BuildRewrite(a.st, 1, 1,
+					map[uint64]*tree.Leaf{
+						0: next, 1: withAmountSeq(a.l, 50_000, 1),
+					}, true, &TxOpts{Inputs: a.fee(200_000)})
+				return err
+			},
+		} {
+			t.Run(tier.String()+"/"+name, func(t *testing.T) {
+				a, next := start(t)
+				a.st.Ledger, _ = testLedger(t)
+				_, _, err := build(a, next, 200_000)
+				a.must(err)
+				a.must(change(a, next))
+				_, err = a.st.Ledger.SignReplacementVoucher(signer,
+					a.treeID(), next, 100_000, nil)
+				if !errors.Is(err, ErrWriteRebuilt) {
+					t.Fatalf("voucher = %v", err)
+				}
+			})
+		}
 	}
 }

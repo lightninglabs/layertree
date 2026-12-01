@@ -91,15 +91,21 @@ Decisions up to 0.15.2 are in `design/status.md`.
   only over a final state, or that a level is 0 or at least `DUST_MIN`.
   After a crash, a recipient must check a payment again unless it knows
   the preimage was sent. 9.5 has the full list.
-- **Two versions of one write of the source.** If the operator signed two
-  writes that gave the same new body different amounts, a replacement
-  voucher computed from the lower one overpaid when the higher one
-  confirmed. In the Go builders for FULL, MID and both CCV tiers, one for
-  50,000 sat paid 120,000. Only the operator could lose by this. It must
-  now sign replacement vouchers before the write, and must not sign a
-  version that gives the new body another amount (9.5). The ledger refuses
-  to build another version once a replacement voucher is recorded. **No
-  code stops the operator from signing one it built before that.**
+- **Two versions of one write of the source.** If the operator built two
+  writes that create the same new body, a replacement voucher computed
+  from one could overpay when the other confirmed. If they gave it
+  different amounts, one for 50,000 sat paid 120,000. If they gave it the
+  same amount, but a merge came between them, 150,000 sat was paid in
+  total when 100,000 was owed. Both worked in the Go builders for FULL,
+  MID and both CCV tiers. Only the operator could lose by this. It must
+  now sign replacement vouchers before the write, and for each new body,
+  must not sign both a replacement voucher and any version other than the
+  one it was computed from (9.5). A version is the tree output spent and
+  the root it leaves. `FloorLedger` records the versions when they are
+  built. It refuses the voucher with `ErrWriteRebuilt` if there are two,
+  and refuses to build another once there is a voucher. A write that is
+  rebuilt before then needs another body for the source. `FloorRecord` has
+  two new fields, which a `FloorStore` has to keep.
 - **Early eviction and reclaim under `0xC0`.** With `evict_after` at 128,
   32,768 or 8,388,608, a witness could give the height as a negative zero,
   which `OP_CHECKLOCKTIMEVERIFY` reads as 0. A miner that ignored
@@ -141,7 +147,7 @@ Decisions up to 0.15.2 are in `design/status.md`.
   the real script to refuse it ([#14](https://github.com/lightninglabs/layertree/issues/14), [#16](https://github.com/lightninglabs/layertree/issues/16), [#18](https://github.com/lightninglabs/layertree/issues/18), the merge level and
   every `0xC0` lock-time check).
 - **TLA+ (`formal/tla/`):** merge replay, the floor rule and `chan_id`
-  reuse ([#19](https://github.com/lightninglabs/layertree/issues/19), [#30](https://github.com/lightninglabs/layertree/issues/30)). There are 30 configurations. Each safe one is explored
+  reuse ([#19](https://github.com/lightninglabs/layertree/issues/19), [#30](https://github.com/lightninglabs/layertree/issues/30)). There are 35 configurations. Each safe one is explored
   completely, and each one with a needed rule removed breaks a named
   property.
 - **P (`formal/p/`):** time, signing, towers, pinning, sighashes and anchors
