@@ -73,13 +73,13 @@ func TestProofRoundTrip(t *testing.T) {
 	root := tr.Root()
 	node := tr.Leaves[pos].Node()
 
-	if !proof.Verify(node, root) {
+	if !proof.Verify(node, root, depth, 0) {
 		t.Fatalf("proof did not verify against the true root")
 	}
 
 	wrongRoot := root
 	wrongRoot.Hash[0] ^= 0xff
-	if proof.Verify(node, wrongRoot) {
+	if proof.Verify(node, wrongRoot, depth, 0) {
 		t.Fatalf("proof verified against a wrong root")
 	}
 
@@ -98,7 +98,7 @@ func TestProofRoundTrip(t *testing.T) {
 			&decoded, proof)
 	}
 
-	if !decoded.Verify(node, root) {
+	if !decoded.Verify(node, root, depth, 0) {
 		t.Fatalf("decoded proof did not verify")
 	}
 }
@@ -469,7 +469,7 @@ func TestJoinOfferSubtree(t *testing.T) {
 	short := decoded
 	short.SubtreePath = NewProof(shallow.Path(1, 0), 1, 0, 1)
 	short.NewNode = shallow.Root()
-	if !short.SubtreePath.Verify(memberLeaf.Node(), short.NewNode) {
+	if !short.SubtreePath.Verify(memberLeaf.Node(), short.NewNode, 1, 0) {
 		t.Fatalf("the one-level subtree path should fold to its root")
 	}
 	_, err = short.VerifyMember(m)
@@ -541,7 +541,7 @@ func wrappedSubtreeOffer(t *testing.T) (*JoinOffer, [32]byte, *Proof,
 func TestVerifyMemberRejectsWrappedSum(t *testing.T) {
 	offer, m, subtreePath, newNode := wrappedSubtreeOffer(t)
 
-	if subtreePath.Verify(offer.Leaf.Node(), newNode) {
+	if subtreePath.Verify(offer.Leaf.Node(), newNode, 1, 0) {
 		t.Fatalf("Proof.Verify accepted a wrapping path")
 	}
 	if _, err := offer.VerifyMember(m); err == nil {
@@ -676,5 +676,394 @@ func TestDecodeNodeRejectsLargeSum(t *testing.T) {
 	var decoded Proof
 	if err := decoded.Decode(&buf); err == nil {
 		t.Fatalf("Proof.Decode accepted a node sum of 2^51")
+	}
+}
+
+// TestProofDepthHeightAndBitChecks verifies LT-VULN-07 and LT-VULN-08 in
+// msg/proof.go: shallow JOIN_h grafts cannot verify as depth-D height-0 leaf
+// proofs, unused high bits in Position and Bitmap are rejected, Depth > 64 is
+// rejected, and D = 64 proofs round-trip cleanly across [0, 2^64 - 1].
+func TestProofDepthHeightAndBitChecks(t *testing.T) {
+	key := xOnlyKey(mustKey(t))
+
+	// Simulate an operator grafting a bare leaf directly at height 2 in a
+	// depth-8 tree: on-chain root has aliceLeaf 6 levels below the root.
+	const depth = 8
+	const graftHeight = 2
+	const blockIdx = 5
+	tr := tree.New(depth)
+	tr.Leaves[0] = newTestLeaf(t, key, 10_000, 1, 0)
+	alice := newTestLeaf(t, key, 50_000, 2, 0)
+
+	graftSteps := tr.Path(blockIdx<<graftHeight, graftHeight)
+	shallowRoot, err := tree.Fold(alice.Node(), graftSteps)
+	if err != nil {
+		t.Fatalf("Fold: %v", err)
+	}
+
+	// Both {Depth: D-h, Height: 0} and {Depth: D, Height: h} fold alice to
+	// shallowRoot, and both MUST fail VerifyAt / Verify for (depth, 0).
+	spoofDepth := NewProof(graftSteps, depth-graftHeight, 0, blockIdx)
+	// Note: graftSteps used EmptyNode(2+k), whereas height 0 expects EmptyNode(k),
+	// so populate explicit Nodes to mimic the exact shallow-tree proof.
+	spoofExplicit := &Proof{
+		Depth:    depth - graftHeight,
+		Height:   0,
+		Position: blockIdx,
+		Bitmap:   []byte{0},
+		Nodes: func() []tree.Node {
+			ns := make([]tree.Node, len(graftSteps))
+			for i, s := range graftSteps {
+				ns[i] = s.Sibling
+			}
+			return ns
+		}(),
+	}
+	if spoofExplicit.Verify(alice.Node(), shallowRoot, depth, 0) ||
+		spoofExplicit.VerifyAt(alice.Node(), shallowRoot, depth, 0) {
+		t.Fatal("Proof.Verify accepted {Depth: D-h, Height: 0} shallow graft")
+	}
+	spoofHeight := NewProof(graftSteps, depth, graftHeight, blockIdx<<graftHeight)
+	if spoofHeight.Verify(alice.Node(), shallowRoot, depth, 0) ||
+		spoofHeight.VerifyAt(alice.Node(), shallowRoot, depth, 0) {
+		t.Fatal("Proof.Verify accepted {Depth: D, Height: h} shallow graft")
+	}
+	_ = spoofDepth
+
+	// Unused high bits in Position and Bitmap must fail Path() and Decode().
+	validTr := tree.New(5)
+	validTr.Leaves[3] = alice
+	p5 := NewProof(validTr.Path(3, 0), 5, 0, 3)
+	if !p5.Verify(alice.Node(), validTr.Root(), 5, 0) {
+		t.Fatal("valid depth-5 proof rejected")
+	}
+
+	badPos := *p5
+	badPos.Position |= 1 << 5
+	if _, err := badPos.Path(); err == nil {
+		t.Fatal("Proof.Path accepted non-zero unused Position bits")
+	}
+	var buf bytes.Buffer
+	if err := badPos.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Proof{}).Decode(&buf); err == nil {
+		t.Fatal("Proof.Decode accepted non-zero unused Position bits")
+	}
+
+	badBitmap := *p5
+	badBitmap.Bitmap = append([]byte(nil), p5.Bitmap...)
+	badBitmap.Bitmap[0] |= 1 << 5
+	if _, err := badBitmap.Path(); err == nil {
+		t.Fatal("Proof.Path accepted non-zero unused Bitmap bits")
+	}
+	buf.Reset()
+	if err := badBitmap.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Proof{}).Decode(&buf); err == nil {
+		t.Fatal("Proof.Decode accepted non-zero unused Bitmap bits")
+	}
+
+	// Depth > 64 rejected; Depth == 64 at ^uint64(0) succeeds.
+	tooDeep := &Proof{Depth: 65, Height: 65, Bitmap: nil}
+	if _, err := tooDeep.Path(); err == nil {
+		t.Fatal("Proof.Path accepted Depth > 64")
+	}
+
+	tr64 := tree.New(64)
+	tr64.Leaves[0] = newTestLeaf(t, key, 10_000, 1, 0)
+	tr64.Leaves[^uint64(0)] = alice
+	p64 := NewProof(tr64.Path(^uint64(0), 0), 64, 0, ^uint64(0))
+	buf.Reset()
+	if err := p64.Encode(&buf); err != nil {
+		t.Fatalf("D=64 Proof.Encode: %v", err)
+	}
+	var p64Dec Proof
+	if err := p64Dec.Decode(&buf); err != nil {
+		t.Fatalf("D=64 Proof.Decode: %v", err)
+	}
+	if !p64Dec.Verify(alice.Node(), tr64.Root(), 64, 0) {
+		t.Fatal("D=64 proof at ^uint64(0) failed Verify")
+	}
+}
+
+// TestMsgDecodeRequiresMandatoryRecordsAndZerosReceiver verifies LT-VULN-14(b):
+// Proof, Voucher and JoinOffer reject 0-byte streams and missing mandatory
+// records, and zero reused receivers so stale fields never bleed across Decode.
+func TestMsgDecodeRequiresMandatoryRecordsAndZerosReceiver(t *testing.T) {
+	priv := mustKey(t)
+	key := xOnlyKey(priv)
+
+	tr := tree.New(4)
+	tr.Leaves[1] = newTestLeaf(t, key, 1_000, 1, 0)
+	validProof := NewProof(tr.Path(1, 0), 4, 0, 1)
+
+	validVoucher := &Voucher{
+		TreeID:     [32]byte{0xaa},
+		SourceLeaf: *newTestLeaf(t, key, 5_000, 2, 0),
+		ClaimLeaf:  *newTestLeaf(t, key, 2_000, 3, 0),
+	}
+	if err := validVoucher.Sign(priv); err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+
+	joinLeaf := newTestLeaf(t, key, 3_000, 4, 0)
+	m, unsignedTx, _ := builtJoin(
+		t, tr, 0, 5, map[uint64]*tree.Leaf{0: joinLeaf},
+	)
+	validOffer := &JoinOffer{
+		TaptreeRoot: m,
+		RootHash:    tr.Root().Hash,
+		Total:       tr.Root().Sum,
+		Leaf:        *joinLeaf,
+		GraftPath:   NewProof(tr.Path(5, 0), 4, 0, 5),
+		NewNode:     joinLeaf.Node(),
+		UnsignedTx:  unsignedTx,
+	}
+
+	items := []struct {
+		name     string
+		valid    chanMessage
+		fresh    func() chanMessage
+		optional map[uint64]bool
+	}{
+		{
+			name:  "Proof",
+			valid: validProof,
+			fresh: func() chanMessage { return &Proof{} },
+		},
+		{
+			name:  "Voucher",
+			valid: validVoucher,
+			fresh: func() chanMessage { return &Voucher{} },
+		},
+		{
+			name:     "JoinOffer",
+			valid:    validOffer,
+			fresh:    func() chanMessage { return &JoinOffer{} },
+			optional: map[uint64]bool{uint64(TypeJoinSubtreePath): true},
+		},
+	}
+
+	for _, it := range items {
+		err := it.fresh().Decode(bytes.NewReader(nil))
+		if err == nil || !strings.Contains(err.Error(), "missing mandatory record 0") {
+			t.Fatalf("%s.Decode(empty) = %v, want missing mandatory record 0",
+				it.name, err)
+		}
+
+		var buf bytes.Buffer
+		if err := it.valid.Encode(&buf); err != nil {
+			t.Fatalf("%s.Encode: %v", it.name, err)
+		}
+		types, vals := splitStream(t, buf.Bytes())
+		for skip := range types {
+			var stream bytes.Buffer
+			var scratch [8]byte
+			for i := range types {
+				if i == skip {
+					continue
+				}
+				_ = tlv.WriteVarInt(&stream, types[i], &scratch)
+				_ = tlv.WriteVarInt(&stream, uint64(len(vals[i])), &scratch)
+				stream.Write(vals[i])
+			}
+			err := it.fresh().Decode(&stream)
+			if it.optional[types[skip]] {
+				if err != nil {
+					t.Fatalf("%s without optional record %d failed: %v",
+						it.name, types[skip], err)
+				}
+				continue
+			}
+			want := fmt.Sprintf("missing mandatory record %d", types[skip])
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s without record %d: got %v, want %q",
+					it.name, types[skip], err, want)
+			}
+		}
+	}
+
+	// Receiver reuse: failed Decode on dirty Proof/Voucher/JoinOffer must
+	// leave the receiver completely zeroed.
+	dirtyVoucher := *validVoucher
+	if err := dirtyVoucher.Decode(bytes.NewReader(nil)); err == nil {
+		t.Fatal("dirtyVoucher.Decode(empty) succeeded")
+	}
+	if dirtyVoucher != (Voucher{}) {
+		t.Fatalf("failed Voucher.Decode bled fields: %+v", dirtyVoucher)
+	}
+
+	dirtyOffer := *validOffer
+	dirtyOffer.SubtreePath = validProof
+	if err := dirtyOffer.Decode(bytes.NewReader(nil)); err == nil {
+		t.Fatal("dirtyOffer.Decode(empty) succeeded")
+	}
+	if !reflect.DeepEqual(dirtyOffer, JoinOffer{}) {
+		t.Fatalf("failed JoinOffer.Decode bled fields: %+v", dirtyOffer)
+	}
+}
+
+// TestVerifyMemberCCVAndC0AndLeafValidation verifies LT-VULN-14(a):
+// JoinOffer.VerifyMember supports CCV and CCV0 (TREE_SPK_CCV), enforces
+// Leaf.Validate(), and enforces 0xC0 MidTierMaxSum and sparse PosLoMinimal.
+func TestVerifyMemberCCVAndC0AndLeafValidation(t *testing.T) {
+	opPriv := mustKey(t)
+	opKey := xOnlyKey(opPriv)
+	memKey := xOnlyKey(mustKey(t))
+	var treeID [32]byte
+	copy(treeID[:], bytes.Repeat([]byte{0x77}, 32))
+
+	// 1. CCV (0xC2) and CCV0 (0xC0) dense single-leaf joins.
+	for _, c0 := range []bool{false, true} {
+		const depth = 4
+		tr := tree.New(depth)
+		tr.Leaves[0] = newTestLeaf(t, memKey, 20_000, 1, 0)
+		ccvOpts := script.CCVTreeOptions{
+			OperatorKey: opKey, TreeID: treeID, C0: c0,
+			ExitKs: []int{1}, JoinHeights: []int{0},
+		}
+		st, err := txn.NewTreeState(tr, ccvOpts, wire.OutPoint{Hash: [32]byte{1}})
+		if err != nil {
+			t.Fatalf("NewTreeState: %v", err)
+		}
+		joiner := newTestLeaf(t, memKey, 30_000, 2, 0)
+		spend, expectedTree, err := txn.BuildJoin(
+			st, 0, 3, map[uint64]*tree.Leaf{0: joiner},
+			&txn.TxOpts{Inputs: []txn.ExtraInput{{
+				OutPoint: wire.OutPoint{Hash: [32]byte{2}, Index: 1},
+				Sequence: txn.TreeSequence,
+				PrevOut:  wire.NewTxOut(31_000, p2wpkhScript()),
+			}}},
+		)
+		if err != nil {
+			t.Fatalf("BuildJoin: %v", err)
+		}
+		var txBuf bytes.Buffer
+		if err := spend.Tx.Serialize(&txBuf); err != nil {
+			t.Fatal(err)
+		}
+		m := st.TapTree.Root()
+		offer := &JoinOffer{
+			TaptreeRoot: m,
+			RootHash:    tr.Root().Hash,
+			Total:       tr.Root().Sum,
+			Leaf:        *joiner,
+			GraftPath:   NewProof(tr.Path(3, 0), depth, 0, 3),
+			NewNode:     joiner.Node(),
+			UnsignedTx:  txBuf.Bytes(),
+		}
+
+		// Positive with WithTreeOptions and WithCCV.
+		gotRoot, err := offer.VerifyMember(m, WithTreeOptions(depth, ccvOpts))
+		if err != nil {
+			t.Fatalf("CCV(c0=%v) VerifyMember: %v", c0, err)
+		}
+		if gotRoot != expectedTree.Root() {
+			t.Fatalf("CCV(c0=%v) root mismatch", c0)
+		}
+
+		// Negative: checking a CCV offer without WithCCV must reject!
+		if _, err := offer.VerifyMember(m); err == nil {
+			t.Fatalf("CCV(c0=%v) offer accepted without WithCCV", c0)
+		}
+		// Negative: wrong expected depth must reject!
+		if _, err := offer.VerifyMember(m, WithCCV(), WithDepth(depth+1)); err == nil {
+			t.Fatalf("CCV(c0=%v) offer accepted with wrong expected depth", c0)
+		}
+	}
+
+	// 2. Leaf.Validate() checks in VerifyMember.
+	tr := tree.New(4)
+	tr.Leaves[0] = newTestLeaf(t, memKey, 10_000, 1, 0)
+	goodLeaf := newTestLeaf(t, memKey, 5_000, 2, 0)
+	m, unsignedTx, _ := builtJoin(t, tr, 0, 3, map[uint64]*tree.Leaf{0: goodLeaf})
+	baseOffer := JoinOffer{
+		TaptreeRoot: m,
+		RootHash:    tr.Root().Hash,
+		Total:       tr.Root().Sum,
+		Leaf:        *goodLeaf,
+		GraftPath:   NewProof(tr.Path(3, 0), 4, 0, 3),
+		NewNode:     goodLeaf.Node(),
+		UnsignedTx:  unsignedTx,
+	}
+	badLeaves := []tree.Leaf{
+		func() tree.Leaf { l := *goodLeaf; l.Amount = 0; return l }(),
+		func() tree.Leaf { l := *goodLeaf; l.EvictAfter = 500_000_000; return l }(),
+		func() tree.Leaf { l := *goodLeaf; l.OwnerKey = [32]byte{}; return l }(),
+	}
+	for i, bl := range badLeaves {
+		bad := baseOffer
+		bad.Leaf = bl
+		bad.NewNode = bl.Node()
+		if _, err := bad.VerifyMember(m); err == nil {
+			t.Fatalf("bad leaf case %d accepted by VerifyMember", i)
+		}
+	}
+
+	// 3. 0xC0 MidTierMaxSum and sparse PosLoMinimal checks.
+	overCap := baseOffer
+	overCap.Total = tree.MidTierMaxSum
+	if _, err := overCap.VerifyMember(m, WithC0()); err == nil {
+		t.Fatal("VerifyMember(WithC0) accepted sum > MidTierMaxSum")
+	}
+
+	const sparseDepth = 28
+	spTree := tree.New(sparseDepth)
+	midOpts := script.MidTreeOptions{
+		OperatorKey: opKey, TreeID: treeID, Sparse: true,
+		ExitKs: []int{1}, JoinHeights: []int{0},
+	}
+	spJoiner := newTestLeaf(t, memKey, 15_000, 0, 0)
+	for !spJoiner.PosLoMinimal(sparseDepth) {
+		spJoiner.Nonce++
+	}
+	spSt, err := txn.NewTreeState(spTree, midOpts, wire.OutPoint{Hash: [32]byte{9}})
+	if err != nil {
+		t.Fatalf("NewTreeState(MID sparse): %v", err)
+	}
+	pos := spJoiner.Position(sparseDepth)
+	spSpend, _, err := txn.BuildJoin(
+		spSt, 0, pos, map[uint64]*tree.Leaf{0: spJoiner},
+		&txn.TxOpts{Inputs: []txn.ExtraInput{{
+			OutPoint: wire.OutPoint{Hash: [32]byte{10}, Index: 1},
+			Sequence: txn.TreeSequence,
+			PrevOut:  wire.NewTxOut(16_000, p2wpkhScript()),
+		}}},
+	)
+	if err != nil {
+		t.Fatalf("BuildJoin(MID sparse): %v", err)
+	}
+	var spTxBuf bytes.Buffer
+	if err := spSpend.Tx.Serialize(&spTxBuf); err != nil {
+		t.Fatal(err)
+	}
+	spM := spSt.TapTree.Root()
+	spOffer := &JoinOffer{
+		TaptreeRoot: spM,
+		RootHash:    spTree.Root().Hash,
+		Total:       spTree.Root().Sum,
+		Leaf:        *spJoiner,
+		GraftPath:   NewProof(spTree.Path(pos, 0), sparseDepth, 0, pos),
+		NewNode:     spJoiner.Node(),
+		UnsignedTx:  spTxBuf.Bytes(),
+	}
+	if _, err := spOffer.VerifyMember(spM, WithTreeOptions(sparseDepth, midOpts)); err != nil {
+		t.Fatalf("valid MID sparse JoinOffer rejected: %v", err)
+	}
+
+	// Non-minimal pos_lo leaf in 0xC0 sparse mode must be rejected.
+	nonMinLeaf := *spJoiner
+	for nonMinLeaf.PosLoMinimal(sparseDepth) {
+		nonMinLeaf.Nonce++
+	}
+	nonMinPos := nonMinLeaf.Position(sparseDepth)
+	badSpOffer := *spOffer
+	badSpOffer.Leaf = nonMinLeaf
+	badSpOffer.NewNode = nonMinLeaf.Node()
+	badSpOffer.GraftPath = NewProof(spTree.Path(nonMinPos, 0), sparseDepth, 0, nonMinPos)
+	if _, err := badSpOffer.VerifyMember(spM, WithTreeOptions(sparseDepth, midOpts)); err == nil {
+		t.Fatal("VerifyMember accepted non-minimal pos_lo leaf in 0xC0 sparse tree")
 	}
 }

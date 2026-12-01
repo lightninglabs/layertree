@@ -30,13 +30,12 @@ const (
 	// a standard transaction rather than tlv's 65,535-byte P2P limit.
 	maxTxLen = 400_000
 
-	// maxProofBitmapLen is ceil(255 / 8): Proof.Depth is a byte, so a
-	// path has at most 255 levels.
-	maxProofBitmapLen = 32
+	// maxProofBitmapLen is ceil(64 / 8): Proof.Depth is bounded at 64.
+	maxProofBitmapLen = 8
 
-	// maxProofNodesLen is 41 bytes for each of up to 255 non-empty
-	// siblings, rounded up to 256.
-	maxProofNodesLen = nodeLen * 256
+	// maxProofNodesLen is 41 bytes for each of up to 64 non-empty
+	// siblings.
+	maxProofNodesLen = nodeLen * 64
 
 	// maxProofLen bounds a Proof stream: its three small primitives
 	// and headers, the bitmap and the node list.

@@ -1,12 +1,16 @@
 package msg
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
 	"github.com/lightningnetwork/lnd/tlv"
 	"github.com/roasbeef/layertree/tree"
 )
+
+// MaxProofDepth is the largest tree depth Proof supports (spec 5.4).
+const MaxProofDepth uint8 = 64
 
 // TLV types for Proof (spec 5.5 off-chain wire format).
 const (
@@ -65,10 +69,18 @@ func NewProof(path []tree.PathStep, depth, height int, position uint64) *Proof {
 		}
 	}
 
+	var pos uint64
+	if height >= 0 && height < 64 {
+		pos = position >> uint(height)
+	}
+	if length := depth - height; length >= 0 && length < 64 {
+		pos &= (uint64(1) << uint(length)) - 1
+	}
+
 	return &Proof{
 		Depth:    uint8(depth),
 		Height:   uint8(height),
-		Position: position >> uint(height),
+		Position: pos,
 		Bitmap:   bitmap,
 		Nodes:    nodes,
 	}
@@ -77,6 +89,10 @@ func NewProof(path []tree.PathStep, depth, height int, position uint64) *Proof {
 // Path expands the compressed proof back into a sibling path suitable for
 // tree.Fold.
 func (p *Proof) Path() ([]tree.PathStep, error) {
+	if p.Depth > MaxProofDepth {
+		return nil, fmt.Errorf("msg: proof depth %d exceeds %d",
+			p.Depth, MaxProofDepth)
+	}
 	if p.Depth < p.Height {
 		return nil, fmt.Errorf("msg: proof depth %d is below its "+
 			"height %d", p.Depth, p.Height)
@@ -87,6 +103,17 @@ func (p *Proof) Path() ([]tree.PathStep, error) {
 	if len(p.Bitmap) != wantBitmapLen {
 		return nil, fmt.Errorf("msg: proof bitmap length %d, want %d",
 			len(p.Bitmap), wantBitmapLen)
+	}
+	if length < 64 && p.Position >= uint64(1)<<uint(length) {
+		return nil, fmt.Errorf("msg: proof position %d has non-zero "+
+			"bits above %d levels", p.Position, length)
+	}
+	if rem := length % 8; rem != 0 {
+		unused := ^byte((1 << uint(rem)) - 1)
+		if p.Bitmap[wantBitmapLen-1]&unused != 0 {
+			return nil, errors.New("msg: proof bitmap has non-zero " +
+				"unused bits")
+		}
 	}
 
 	path := make([]tree.PathStep, length)
@@ -120,16 +147,30 @@ func (p *Proof) Path() ([]tree.PathStep, error) {
 	return path, nil
 }
 
-// Verify reports whether node folds up this proof's path to root. The fold
-// is checked arithmetic, so a path whose sums wrap past 2^64 does not
-// verify, whatever root it would wrap to.
-func (p *Proof) Verify(node, root tree.Node) bool {
+// Verify reports whether node at expectedHeight folds up this proof's path to
+// root at expectedDepth. Checking both levels prevents a shallow JOIN_h graft
+// at height h > 0 from passing as a height-0 leaf proof (spec 9.2, 9.6). The
+// fold uses checked arithmetic, so a path whose sums wrap past 2^64 does not
+// verify.
+func (p *Proof) Verify(node, root tree.Node,
+	expectedDepth, expectedHeight uint8) bool {
+
+	if p.Depth != expectedDepth || p.Height != expectedHeight {
+		return false
+	}
 	path, err := p.Path()
 	if err != nil {
 		return false
 	}
 	folded, err := tree.Fold(node, path)
 	return err == nil && folded == root
+}
+
+// VerifyAt is an alias for Verify(node, root, expectedDepth, expectedHeight).
+func (p *Proof) VerifyAt(node, root tree.Node,
+	expectedDepth, expectedHeight uint8) bool {
+
+	return p.Verify(node, root, expectedDepth, expectedHeight)
 }
 
 // records returns the TLV records for the proof's fields, bound to the
@@ -167,15 +208,17 @@ func (p *Proof) Encode(w io.Writer) error {
 }
 
 // Decode deserializes a proof from a TLV stream produced by Encode. It
-// reads at most maxProofLen bytes of r.
+// reads at most maxProofLen bytes of r, zeros p on entry, requires every
+// mandatory record, and validates the decoded proof structure.
 func (p *Proof) Decode(r io.Reader) error {
+	*p = Proof{}
 	var (
 		depth, height  uint8
 		position       uint64
 		bitmap, nodesB []byte
 	)
 
-	err := decodeLimited(r, maxProofLen, proofRecords(
+	err := decodeChan(r, maxProofLen, "Proof", proofRecords(
 		&depth, &height, &position, &bitmap, &nodesB,
 	))
 	if err != nil {
@@ -187,11 +230,16 @@ func (p *Proof) Decode(r io.Reader) error {
 		return err
 	}
 
-	p.Depth = depth
-	p.Height = height
-	p.Position = position
-	p.Bitmap = bitmap
-	p.Nodes = nodes
-
+	tmp := Proof{
+		Depth:    depth,
+		Height:   height,
+		Position: position,
+		Bitmap:   bitmap,
+		Nodes:    nodes,
+	}
+	if _, err := tmp.Path(); err != nil {
+		return err
+	}
+	*p = tmp
 	return nil
 }
