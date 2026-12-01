@@ -182,8 +182,7 @@ func (j *JoinOffer) Decode(r io.Reader) error {
 }
 
 type joinVerifyConfig struct {
-	hasDepth    bool
-	depth       uint8
+	optionDepth int
 	ccv         bool
 	c0          bool
 	sparse      bool
@@ -194,19 +193,6 @@ type joinVerifyConfig struct {
 // VerifyOption configures tier, profile and depth checks in
 // JoinOffer.VerifyMember.
 type VerifyOption func(*joinVerifyConfig) error
-
-// WithDepth binds GraftPath.Depth to expectedDepth (spec 9.2).
-func WithDepth(expectedDepth uint8) VerifyOption {
-	return func(c *joinVerifyConfig) error {
-		if expectedDepth == 0 || expectedDepth > MaxProofDepth {
-			return fmt.Errorf("msg: expected depth %d out of range [1, %d]",
-				expectedDepth, MaxProofDepth)
-		}
-		c.hasDepth = true
-		c.depth = expectedDepth
-		return nil
-	}
-}
 
 // WithCCV checks output 0 against TREE_SPK_CCV(r', m) for CCV and CCV0 trees
 // (spec 4.6, 6.3).
@@ -243,8 +229,7 @@ func WithTreeOptions(depth int, treeOpts any) VerifyOption {
 			return fmt.Errorf("msg: depth %d out of range [1, %d]",
 				depth, MaxProofDepth)
 		}
-		c.hasDepth = true
-		c.depth = uint8(depth)
+		c.optionDepth = depth
 		c.hasOptionsM = true
 		switch o := treeOpts.(type) {
 		case script.FullTreeOptions:
@@ -306,8 +291,12 @@ func WithTreeOptions(depth int, treeOpts any) VerifyOption {
 // parses with output 0 paying TREE_SPK(r', m) (or TREE_SPK_CCV(r', m) with
 // WithCCV / CCVTreeOptions) holding Total + NewNode.Sum.
 //
+// expectedDepth is the depth D the member knows the tree to have, never one
+// taken from the offer: a path of another length proves a position no script
+// of the tree can spend (Script.short_proof_strands in formal/).
+//
 // On success it returns the post-graft root.
-func (j *JoinOffer) VerifyMember(expectedM [32]byte,
+func (j *JoinOffer) VerifyMember(expectedM [32]byte, expectedDepth uint8,
 	opts ...VerifyOption) (tree.Node, error) {
 
 	var cfg joinVerifyConfig
@@ -338,9 +327,13 @@ func (j *JoinOffer) VerifyMember(expectedM [32]byte,
 		return tree.Node{}, fmt.Errorf("msg: graft path depth %d out "+
 			"of range [1, %d]", j.GraftPath.Depth, MaxProofDepth)
 	}
-	if cfg.hasDepth && j.GraftPath.Depth != cfg.depth {
+	if j.GraftPath.Depth != expectedDepth {
 		return tree.Node{}, fmt.Errorf("msg: graft path depth %d != "+
-			"expected %d", j.GraftPath.Depth, cfg.depth)
+			"expected %d", j.GraftPath.Depth, expectedDepth)
+	}
+	if cfg.optionDepth != 0 && cfg.optionDepth != int(expectedDepth) {
+		return tree.Node{}, fmt.Errorf("msg: tree options are for "+
+			"depth %d, not %d", cfg.optionDepth, expectedDepth)
 	}
 	if j.Total >= tree.MaxSum {
 		return tree.Node{}, fmt.Errorf("msg: pre-graft total %d is "+

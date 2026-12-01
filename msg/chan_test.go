@@ -355,17 +355,19 @@ func TestSigningRoundOrder(t *testing.T) {
 		return &StateSig{ChanID: id, StateNum: 2, Role: role}
 	}
 
-	r := &SigningRound{ChanID: id, StateNum: 2}
-	if err := r.Send(mk(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
+	r := &SigningRound{
+		ChanID: id, StateNum: 2, Journal: testJournal(t),
+	}
+	if err := r.Send(mk(RoleUpdate), testUse(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
 		t.Errorf("update sent first: %v", err)
 	}
-	if err := r.Send(mk(RoleSettle)); err != nil {
+	if err := r.Send(mk(RoleSettle), testUse(RoleSettle)); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Receive(mk(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
 		t.Errorf("update received before settle: %v", err)
 	}
-	if err := r.Send(mk(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
+	if err := r.Send(mk(RoleUpdate), testUse(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
 		t.Errorf("update sent before the counterparty's settle: %v", err)
 	}
 	if err := r.Receive(mk(RoleSettle)); err != nil {
@@ -374,7 +376,7 @@ func TestSigningRoundOrder(t *testing.T) {
 	if r.Complete() {
 		t.Error("complete without update signatures")
 	}
-	if err := r.Send(mk(RoleUpdate)); err != nil {
+	if err := r.Send(mk(RoleUpdate), testUse(RoleUpdate)); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Receive(mk(RoleUpdate)); err != nil {
@@ -702,7 +704,7 @@ func TestChanStateProgressionAndMTP(t *testing.T) {
 	if err := s1.ValidateNext(open, script.ModeC2, 0, currentMTP); err != nil {
 		t.Fatalf("state 0 -> 1 rejected: %v", err)
 	}
-	if _, err := NewSigningRound(id, 0, 1, currentMTP); err != nil {
+	if _, err := NewSigningRound(id, 0, 1, currentMTP, testJournal(t)); err != nil {
 		t.Fatalf("NewSigningRound(0 -> 1) rejected: %v", err)
 	}
 
@@ -711,7 +713,7 @@ func TestChanStateProgressionAndMTP(t *testing.T) {
 	if err := s5.ValidateNext(open, script.ModeC2, 1, currentMTP); err == nil {
 		t.Fatal("ValidateNext accepted state jump 1 -> 5")
 	}
-	if _, err := NewSigningRound(id, 1, 5, currentMTP); err == nil {
+	if _, err := NewSigningRound(id, 1, 5, currentMTP, testJournal(t)); err == nil {
 		t.Fatal("NewSigningRound accepted state jump 1 -> 5")
 	}
 
@@ -720,7 +722,7 @@ func TestChanStateProgressionAndMTP(t *testing.T) {
 	if err := s1.ValidateNext(open, script.ModeC2, 0, lowMTP); err == nil {
 		t.Fatal("ValidateNext accepted non-final locktime == currentMTP")
 	}
-	if _, err := NewSigningRound(id, 0, 1, lowMTP); err == nil {
+	if _, err := NewSigningRound(id, 0, 1, lowMTP, testJournal(t)); err == nil {
 		t.Fatal("NewSigningRound accepted non-final locktime == currentMTP")
 	}
 	ann := &RebindAnnounce{ChanID: id, StateNum: 1}
@@ -889,13 +891,15 @@ func TestChanEpochKeysNonceReuseAndRebindEOF(t *testing.T) {
 
 	// SigningRound.Send / Receive: duplicate partial-sig send or receive for
 	// the same role must fail with ErrSigningOrder (preventing MuSig2 nonce reuse).
-	round := &SigningRound{ChanID: id, StateNum: 2}
+	round := &SigningRound{
+		ChanID: id, StateNum: 2, Journal: testJournal(t),
+	}
 	settleSig := &StateSig{ChanID: id, StateNum: 2, Role: RoleSettle}
 	updateSig := &StateSig{ChanID: id, StateNum: 2, Role: RoleUpdate}
-	if err := round.Send(settleSig); err != nil {
+	if err := round.Send(settleSig, testUse(RoleSettle)); err != nil {
 		t.Fatalf("first Send(RoleSettle): %v", err)
 	}
-	if err := round.Send(settleSig); !errors.Is(err, ErrSigningOrder) {
+	if err := round.Send(settleSig, testUse(RoleSettle)); !errors.Is(err, ErrSigningOrder) {
 		t.Fatalf("duplicate Send(RoleSettle) = %v, want ErrSigningOrder", err)
 	}
 	if err := round.Receive(settleSig); err != nil {
@@ -904,10 +908,10 @@ func TestChanEpochKeysNonceReuseAndRebindEOF(t *testing.T) {
 	if err := round.Receive(settleSig); !errors.Is(err, ErrSigningOrder) {
 		t.Fatalf("duplicate Receive(RoleSettle) = %v, want ErrSigningOrder", err)
 	}
-	if err := round.Send(updateSig); err != nil {
+	if err := round.Send(updateSig, testUse(RoleUpdate)); err != nil {
 		t.Fatalf("first Send(RoleUpdate): %v", err)
 	}
-	if err := round.Send(updateSig); !errors.Is(err, ErrSigningOrder) {
+	if err := round.Send(updateSig, testUse(RoleUpdate)); !errors.Is(err, ErrSigningOrder) {
 		t.Fatalf("duplicate Send(RoleUpdate) = %v, want ErrSigningOrder", err)
 	}
 

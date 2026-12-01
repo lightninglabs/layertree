@@ -2955,6 +2955,7 @@ leaf. In step 3(e), `U` MUST also verify the field bounds of 5.2 (including
 sparse profiles, `24 ≤ D ≤ 31` and minimal-positive `pos_lo`) and that the
 supplied inclusion proof binds the expected tree depth `D` and leaf height
 `0` with no unused high bits set in its position or sparse bitmap. `U` MUST
+take `D` from the tree's creation options and never from the offer. `U` MUST
 retain the tree's creation option set `TreeOptions` (6.2, 9.1; or
 precomputed `(h, m_h, exit_script_h, control_block_h)` for every supported
 `DETACH_h` height) alongside its leaf, both paths, `r`, `r'` and the

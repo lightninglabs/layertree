@@ -210,7 +210,7 @@ func TestJoinOfferSingleLeaf(t *testing.T) {
 		t.Fatalf("expected nil subtree path after decode")
 	}
 
-	newRoot, err := decoded.VerifyMember(m)
+	newRoot, err := decoded.VerifyMember(m, depth)
 	if err != nil {
 		t.Fatalf("VerifyMember: %v", err)
 	}
@@ -222,14 +222,14 @@ func TestJoinOfferSingleLeaf(t *testing.T) {
 	// Wrong m must be rejected.
 	var otherM [32]byte
 	copy(otherM[:], bytes.Repeat([]byte{0x22}, 32))
-	if _, err := decoded.VerifyMember(otherM); err == nil {
+	if _, err := decoded.VerifyMember(otherM, depth); err == nil {
 		t.Fatalf("expected VerifyMember to reject the wrong m")
 	}
 
 	// A tampered NewNode must be rejected.
 	tampered := decoded
 	tampered.NewNode.Sum++
-	if _, err := tampered.VerifyMember(m); err == nil {
+	if _, err := tampered.VerifyMember(m, depth); err == nil {
 		t.Fatalf("expected VerifyMember to reject a wrong NewNode")
 	}
 }
@@ -312,7 +312,7 @@ func TestVerifyMemberChecksOutput0(t *testing.T) {
 		NewNode:     memberLeaf.Node(),
 		UnsignedTx:  unsignedTx,
 	}
-	if _, err := offer.VerifyMember(m); err != nil {
+	if _, err := offer.VerifyMember(m, depth); err != nil {
 		t.Fatalf("VerifyMember rejected the operator's transaction: %v",
 			err)
 	}
@@ -334,7 +334,7 @@ func TestVerifyMemberChecksOutput0(t *testing.T) {
 	}
 	stolen := *offer
 	stolen.UnsignedTx = buf.Bytes()
-	if _, err := stolen.VerifyMember(m); err == nil {
+	if _, err := stolen.VerifyMember(m, depth); err == nil {
 		t.Fatalf("VerifyMember accepted an offer whose output 0 pays " +
 			"a P2WPKH")
 	}
@@ -352,7 +352,7 @@ func TestVerifyMemberChecksOutput0(t *testing.T) {
 	}
 	short := *offer
 	short.UnsignedTx = buf.Bytes()
-	if _, err := short.VerifyMember(m); err == nil {
+	if _, err := short.VerifyMember(m, depth); err == nil {
 		t.Fatalf("VerifyMember accepted an output 0 one satoshi short")
 	}
 	for name, raw := range map[string][]byte{
@@ -362,7 +362,7 @@ func TestVerifyMemberChecksOutput0(t *testing.T) {
 	} {
 		bad := *offer
 		bad.UnsignedTx = raw
-		if _, err := bad.VerifyMember(m); err == nil {
+		if _, err := bad.VerifyMember(m, depth); err == nil {
 			t.Fatalf("VerifyMember accepted a %s unsigned tx", name)
 		}
 	}
@@ -436,7 +436,7 @@ func TestJoinOfferSubtree(t *testing.T) {
 		t.Fatalf("expected non-nil subtree path after decode")
 	}
 
-	newRoot, err := decoded.VerifyMember(m)
+	newRoot, err := decoded.VerifyMember(m, depth)
 	if err != nil {
 		t.Fatalf("VerifyMember: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestJoinOfferSubtree(t *testing.T) {
 	// A tampered NewNode must be rejected by VerifyMember.
 	tampered := decoded
 	tampered.NewNode.Hash[0] ^= 0xff
-	if _, err := tampered.VerifyMember(m); err == nil {
+	if _, err := tampered.VerifyMember(m, depth); err == nil {
 		t.Fatalf("expected VerifyMember to reject a wrong NewNode")
 	}
 
@@ -459,7 +459,7 @@ func TestJoinOfferSubtree(t *testing.T) {
 	bare := decoded
 	bare.SubtreePath = nil
 	bare.NewNode = memberLeaf.Node()
-	_, err = bare.VerifyMember(m)
+	_, err = bare.VerifyMember(m, depth)
 	if err == nil || !strings.Contains(err.Error(), "bare leaf") {
 		t.Fatalf("expected VerifyMember to reject a bare leaf grafted "+
 			"at height %d, got %v", graftHeight, err)
@@ -472,7 +472,7 @@ func TestJoinOfferSubtree(t *testing.T) {
 	if !short.SubtreePath.Verify(memberLeaf.Node(), short.NewNode, 1, 0) {
 		t.Fatalf("the one-level subtree path should fold to its root")
 	}
-	_, err = short.VerifyMember(m)
+	_, err = short.VerifyMember(m, depth)
 	if err == nil || !strings.Contains(err.Error(), "graft height") {
 		t.Fatalf("expected VerifyMember to reject a one-level subtree "+
 			"path under a height-%d graft, got %v", graftHeight, err)
@@ -544,7 +544,7 @@ func TestVerifyMemberRejectsWrappedSum(t *testing.T) {
 	if subtreePath.Verify(offer.Leaf.Node(), newNode, 1, 0) {
 		t.Fatalf("Proof.Verify accepted a wrapping path")
 	}
-	if _, err := offer.VerifyMember(m); err == nil {
+	if _, err := offer.VerifyMember(m, 4); err == nil {
 		t.Fatalf("VerifyMember accepted a graft whose sum wraps")
 	}
 }
@@ -956,7 +956,7 @@ func TestVerifyMemberCCVAndC0AndLeafValidation(t *testing.T) {
 		}
 
 		// Positive with WithTreeOptions and WithCCV.
-		gotRoot, err := offer.VerifyMember(m, WithTreeOptions(depth, ccvOpts))
+		gotRoot, err := offer.VerifyMember(m, depth, WithTreeOptions(depth, ccvOpts))
 		if err != nil {
 			t.Fatalf("CCV(c0=%v) VerifyMember: %v", c0, err)
 		}
@@ -965,11 +965,11 @@ func TestVerifyMemberCCVAndC0AndLeafValidation(t *testing.T) {
 		}
 
 		// Negative: checking a CCV offer without WithCCV must reject!
-		if _, err := offer.VerifyMember(m); err == nil {
+		if _, err := offer.VerifyMember(m, depth); err == nil {
 			t.Fatalf("CCV(c0=%v) offer accepted without WithCCV", c0)
 		}
 		// Negative: wrong expected depth must reject!
-		if _, err := offer.VerifyMember(m, WithCCV(), WithDepth(depth+1)); err == nil {
+		if _, err := offer.VerifyMember(m, depth+1, WithCCV()); err == nil {
 			t.Fatalf("CCV(c0=%v) offer accepted with wrong expected depth", c0)
 		}
 	}
@@ -997,7 +997,7 @@ func TestVerifyMemberCCVAndC0AndLeafValidation(t *testing.T) {
 		bad := baseOffer
 		bad.Leaf = bl
 		bad.NewNode = bl.Node()
-		if _, err := bad.VerifyMember(m); err == nil {
+		if _, err := bad.VerifyMember(m, 4); err == nil {
 			t.Fatalf("bad leaf case %d accepted by VerifyMember", i)
 		}
 	}
@@ -1005,7 +1005,7 @@ func TestVerifyMemberCCVAndC0AndLeafValidation(t *testing.T) {
 	// 3. 0xC0 MidTierMaxSum and sparse PosLoMinimal checks.
 	overCap := baseOffer
 	overCap.Total = tree.MidTierMaxSum
-	if _, err := overCap.VerifyMember(m, WithC0()); err == nil {
+	if _, err := overCap.VerifyMember(m, 4, WithC0()); err == nil {
 		t.Fatal("VerifyMember(WithC0) accepted sum > MidTierMaxSum")
 	}
 
@@ -1049,7 +1049,7 @@ func TestVerifyMemberCCVAndC0AndLeafValidation(t *testing.T) {
 		NewNode:     spJoiner.Node(),
 		UnsignedTx:  spTxBuf.Bytes(),
 	}
-	if _, err := spOffer.VerifyMember(spM, WithTreeOptions(sparseDepth, midOpts)); err != nil {
+	if _, err := spOffer.VerifyMember(spM, sparseDepth, WithTreeOptions(sparseDepth, midOpts)); err != nil {
 		t.Fatalf("valid MID sparse JoinOffer rejected: %v", err)
 	}
 
@@ -1063,7 +1063,7 @@ func TestVerifyMemberCCVAndC0AndLeafValidation(t *testing.T) {
 	badSpOffer.Leaf = nonMinLeaf
 	badSpOffer.NewNode = nonMinLeaf.Node()
 	badSpOffer.GraftPath = NewProof(spTree.Path(nonMinPos, 0), sparseDepth, 0, nonMinPos)
-	if _, err := badSpOffer.VerifyMember(spM, WithTreeOptions(sparseDepth, midOpts)); err == nil {
+	if _, err := badSpOffer.VerifyMember(spM, sparseDepth, WithTreeOptions(sparseDepth, midOpts)); err == nil {
 		t.Fatal("VerifyMember accepted non-minimal pos_lo leaf in 0xC0 sparse tree")
 	}
 }

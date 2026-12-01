@@ -695,15 +695,24 @@ type SigningRound struct {
 	ChanID   [32]byte
 	StateNum uint32
 
+	// Journal records the session each local nonce signs. sent does not
+	// outlive the round, so a restart or a second round for the same
+	// state would forget it; the journal is what prevents nonce reuse.
+	Journal NonceJournal
+
 	sent, recv [2]bool
 }
 
 // NewSigningRound starts a C.3.6 signing round advancing sequentially from
 // prevState to stateNum, checking [1, MaxChanState] and BIP-113 lock-time
-// finality against currentMTP (ChanStateBase + stateNum < currentMTP).
+// finality against currentMTP (ChanStateBase + stateNum < currentMTP). It
+// requires a nonce journal.
 func NewSigningRound(chanID [32]byte, prevState, stateNum,
-	currentMTP uint32) (*SigningRound, error) {
+	currentMTP uint32, journal NonceJournal) (*SigningRound, error) {
 
+	if journal == nil {
+		return nil, errNoJournal
+	}
 	if err := checkStateRange(stateNum); err != nil {
 		return nil, err
 	}
@@ -716,11 +725,16 @@ func NewSigningRound(chanID [32]byte, prevState, stateNum,
 		return nil, fmt.Errorf("msg: state locktime %d is not final "+
 			"at MTP %d (C.3.5)", lockTime, currentMTP)
 	}
-	return &SigningRound{ChanID: chanID, StateNum: stateNum}, nil
+	return &SigningRound{
+		ChanID: chanID, StateNum: stateNum, Journal: journal,
+	}, nil
 }
 
 // ErrSigningOrder is returned for a step C.3.6 forbids.
 var ErrSigningOrder = errors.New("msg: C.3.6 signing order violated")
+
+var errNoJournal = errors.New("msg: a signing round needs a nonce journal " +
+	"(C.3.6)")
 
 func (s *SigningRound) match(sig *StateSig) error {
 	if err := checkStateRange(s.StateNum); err != nil {
@@ -735,11 +749,14 @@ func (s *SigningRound) match(sig *StateSig) error {
 	return nil
 }
 
-// Send records that the party is about to send sig. Sending the update
+// Send records that the party is about to send sig, made with use. The
+// party must not release sig unless Send returns nil: by then the journal
+// durably binds use.Nonce to use.Session, and it refuses a nonce that signed
+// any other session, in this round or an earlier one. Sending the update
 // partial signature before holding the counterparty's settle partial
 // signature, or sending two partial signatures for the same role in one
 // round (MuSig2 nonce reuse), is refused.
-func (s *SigningRound) Send(sig *StateSig) error {
+func (s *SigningRound) Send(sig *StateSig, use NonceUse) error {
 	if err := s.match(sig); err != nil {
 		return err
 	}
@@ -748,6 +765,12 @@ func (s *SigningRound) Send(sig *StateSig) error {
 	}
 	if sig.Role == RoleUpdate && !s.recv[RoleSettle] {
 		return ErrSigningOrder
+	}
+	if s.Journal == nil {
+		return errNoJournal
+	}
+	if err := s.Journal.Bind(use); err != nil {
+		return err
 	}
 	s.sent[sig.Role] = true
 	return nil
@@ -913,6 +936,9 @@ func (h *HtlcFail) Decode(r io.Reader) error {
 	)
 	if err != nil {
 		return err
+	}
+	if len(tmp.Reason) == 0 {
+		tmp.Reason = nil
 	}
 	*h = tmp
 	return nil

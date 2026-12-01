@@ -524,6 +524,21 @@ before it holds the counterparty's partial signature for `settle_{n+1}`.
 Both parties MUST retain `update_n`, `settle_n` and their signatures for the
 current `n` until the channel is closed.
 
+**Nonces.** A MuSig2 nonce MUST sign at most one session, where a session is
+everything else the partial signature depends on: the aggregate nonce, the
+aggregate key after tweaks and the message. Partial signatures over two
+sessions under one nonce reveal the signing key. Before it releases a partial
+signature, a party MUST durably record which session its nonce signs, and it
+MUST NOT sign another session under that nonce afterwards, including after a
+restart, in another round for the same state, or for another channel under
+the same key. Repeating the recorded session is safe, since it produces the
+same partial signature, and is how a party retransmits after a crash. A
+record held only in memory does not satisfy this rule, and neither does one
+restored from a backup older than the last signature: a party that restores
+one MUST discard every unused nonce it has shared. `NonceJournal` in
+`msg/nonce.go` is the record, and `SigningRound.Send` refuses to proceed
+without one.
+
 ## C.4 HTLCs and routing
 
 ### C.4.1 HTLC outputs
