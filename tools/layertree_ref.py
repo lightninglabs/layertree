@@ -504,13 +504,17 @@ def exit_auth_msg(tree_id, leaf):
 
 def apply_claim(tree, source_slot, claim_slot, claim_leaf):
     """A carve (spec 7.5 rules 2, 3 and 5): the claim leaf keeps the
-    source's evictor and a lease no longer than the source's."""
+    source's evictor and a lease no longer than the source's, and a source
+    drained to zero becomes E_0 before step 2 places the claim leaf."""
     src = tree.leaves[source_slot]
-    assert claim_slot not in tree.leaves
     assert claim_leaf.amount <= src.amount
     assert claim_leaf.evictor_key == src.evictor_key, "7.5 rule 5: evictor_key"
     assert claim_leaf.evict_after <= src.evict_after, "7.5 rule 5: evict_after"
-    tree.leaves[source_slot] = src.with_amount_seq(src.amount - claim_leaf.amount, src.seq + 1)
+    if claim_leaf.amount == src.amount:
+        del tree.leaves[source_slot]
+    else:
+        tree.leaves[source_slot] = src.with_amount_seq(src.amount - claim_leaf.amount, src.seq + 1)
+    assert claim_slot not in tree.leaves
     tree.leaves[claim_slot] = claim_leaf
     return src
 
