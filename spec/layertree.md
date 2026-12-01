@@ -3133,10 +3133,22 @@ raises its source's `seq` and can turn one body into another:
    merge voucher over the leaf again.
 
 To add value, the operator writes a new body, for example the same leaf
-with a higher `seq`. That needs the owner's signature (and, under
+with a higher `seq`. After a carve voucher over the present body has been
+signed, or a partial `SPLIT` of it approved, rule 5 rules out `seq + 1`
+for this, even if the carve never confirms. The operator can skip a `seq`
+or change the `nonce`. The write needs the owner's signature (and, under
 `UPDATE^x` and `REWRITE_h^x`, the exit key's) and voids every voucher over
-the old body, so the operator MUST hand over replacement vouchers before
-the exit key's holder signs.
+the old body. Whenever a write that changes a source's body needs
+replacement vouchers, whether it adds value or not, the operator MUST
+compute them from one version of the write, sign them before it signs
+that version, and hand them over before the exit key's holder signs. It
+MUST NOT sign a version that gives the new body another amount. To change
+the amount, it MUST use another body. If it signed two versions, vouchers
+computed from the lower amount could be redeemed after the higher one
+confirms, and pay out the difference. The ledger refuses to build another
+version once a replacement voucher is recorded. It does not stop the
+operator from signing one it built before that, so the operator keeps
+that part of the rule itself.
 
 **Quiet period.** A level is right for one amount of one body, and a
 co-signed write that changes the source may confirm late, lose to another

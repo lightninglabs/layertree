@@ -222,7 +222,7 @@ loses by breaking it. The rule has a cost, since the operator cannot add
 to `P` alone while a voucher is outstanding. It funds `P` for the whole
 window before the first voucher. When a payment does not fit, it can
 write a new body for `P` with the recipient's signature (`UPDATE^x`),
-handing over replacement vouchers first, or use another pair, or settle
+signing and handing over replacement vouchers first, or use another pair, or settle
 first.
 
 A write of `P` that both parties sign needs a pause as well. Until its

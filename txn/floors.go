@@ -22,8 +22,8 @@ var (
 	// ErrFloorSigned is returned for a co-signed write that would raise,
 	// move or bring back a leaf whose body a merge voucher names, and for
 	// a carve whose claim leaf has such a body.
-	ErrFloorSigned = errors.New("txn: a merge voucher names this leaf's " +
-		"body: advance its seq instead (spec 9.5)")
+	ErrFloorSigned = errors.New("txn: a merge voucher names this body, " +
+		"so use another (spec 9.5)")
 
 	// ErrRaiseSigned is returned for a merge voucher over a body whose
 	// amount a co-signed write has raised. That write may still confirm,
@@ -36,8 +36,9 @@ var (
 	// leaf the same owner key and nonce, or an approved carve or signed
 	// carve voucher leaves its source with this body. That carve may
 	// still confirm, at an amount the voucher's level was not meant for.
-	ErrCarveSigned = errors.New("txn: a carve can produce this leaf: " +
-		"change its nonce before signing a merge voucher (spec 9.5)")
+	ErrCarveSigned = errors.New("txn: a carve can produce this body: " +
+		"use another, with a new nonce if a carve voucher creates " +
+		"the leaf (spec 9.5)")
 
 	// ErrLeafReused is returned for a new leaf whose owner key and nonce
 	// another leaf of the same tree has, or a leaf with merge vouchers
@@ -247,8 +248,10 @@ func count(treeID [32]byte, t *tree.Tree) map[FloorKey]int {
 // next, and records durably every body the step raises. A leaf whose body a
 // voucher names may only stay where it is, at its amount or less. To replace
 // vouchers, build the write to the new body first, then sign its vouchers,
-// and have the exit key's holder sign the write last. Once the new body has
-// a voucher, the write cannot be rebuilt.
+// then sign the write, and have the exit key's holder sign it last. Once the
+// new body has a voucher, the write cannot be rebuilt. The ledger does not
+// record the amount of a new body, so the caller must not sign a version
+// built earlier that gives it another amount.
 func (l *FloorLedger) approve(treeID [32]byte, cur, next *tree.Tree) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -305,7 +308,9 @@ func (st *TreeState) approveWrite(r rules, next *tree.Tree) error {
 // with any leaf of the current state. That includes the source, even when it
 // is drained, since the claim leaf could stand in for it at another amount.
 // What is left of the source goes through approveResidual. An operator signs
-// a carve as the owner of its source, so approveWrite does not see it.
+// a carve as the owner of its source, so approveWrite does not see it. The
+// checks do not depend on who owns the source, so set the ledger only to
+// build the operator's own carves. A member may keep its pair in a drain.
 func (st *TreeState) approveCarve(r rules, source, claim *tree.Leaf) error {
 
 	if st.Ledger == nil || !r.merge {

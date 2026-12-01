@@ -917,7 +917,15 @@ for both. And if a payment is released on the old body while a write to a
 new one is pending, the recipient loses it. Status: spec 0.17.0 adds the
 quiet period (9.5, 9.6.3). Writes are signed only over a final state, and
 no payment is signed or released until the outcome is final. No code
-enforces it. Found by `formal/tla/FloorRule.tla`.
+enforces it. Found by `formal/tla/FloorRule.tla`. That did not cover
+replacement vouchers, which the quiet period exempts. If the operator
+signed two versions of a write that gave one new body 190,000 and 120,000
+sat, a replacement for 50,000 computed from the lower one paid 120,000.
+This worked in the Go builders for all four tiers with merges. The model
+signs a write and its replacement vouchers in one step, so it never
+reaches this. 9.5 now requires that order, and forbids a version that
+gives the body another amount. The ledger refuses to build one after the
+voucher, but nothing stops the operator from signing one built earlier.
 
 ### F52. The Lean CI step passed when the build failed
 

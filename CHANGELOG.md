@@ -75,6 +75,15 @@ Decisions up to 0.15.2 are in `design/status.md`.
   9.5 now requires a quiet period. It also covers the write that creates
   the source, and the recipient now checks a final state instead of a
   confirmed one. No code enforces it. Each party has to keep it.
+- **Two versions of one write of the source.** If the operator signed two
+  writes that gave the same new body different amounts, a replacement
+  voucher computed from the lower one overpaid when the higher one
+  confirmed. In the Go builders for FULL, MID and both CCV tiers, one for
+  50,000 sat paid 120,000. Only the operator could lose by this. It must
+  now sign replacement vouchers before the write, and must not sign a
+  version that gives the new body another amount (9.5). The ledger refuses
+  to build another version once a replacement voucher is recorded. **No
+  code stops the operator from signing one it built before that.**
 - **Early eviction and reclaim under `0xC0`.** With `evict_after` at 128,
   32,768 or 8,388,608, a witness could give the height as a negative zero,
   which `OP_CHECKLOCKTIMEVERIFY` reads as 0. A miner that ignored

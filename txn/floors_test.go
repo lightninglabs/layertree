@@ -3,6 +3,7 @@ package txn
 import (
 	"errors"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -782,7 +783,9 @@ func TestCarveNeedsNewPair(t *testing.T) {
 			claim.Amount = 10_000
 			_, _, err = BuildClaim(a.st, 2, 8, claim, make([]byte, 64),
 				&TxOpts{Inputs: a.fee(600)})
-			if err == nil || len(store.records) != 0 {
+			if err == nil || !strings.HasPrefix(err.Error(), "txn: voucher:") ||
+				len(store.records) != 0 {
+
 				t.Fatalf("%v, %d records", err, len(store.records))
 			}
 
